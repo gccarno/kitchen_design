@@ -5,7 +5,7 @@ Status: approved by the user (2026-12-02); Phase 1 in progress. This document is
 
 ## Progress
 
-- [ ] Phase 1.0 — Scoring test covers items and the new inputs; baseline numbers recorded
+- [x] Phase 1.0 — Scoring test covers items and the new inputs; baseline numbers recorded (3 of 4 variants; "two walls + description" still to run)
 - [ ] Phase 1.1 — Room shell from the sketch + measured walls (no shape guessing)
 - [ ] Phase 1.2 — Photos tagged with the wall(s) they show
 - [ ] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order
@@ -196,3 +196,57 @@ the catalog); alignment algorithm details; prompt wording (bump `PROMPT_VERSION`
 ## Results log
 
 (Record each scoring run: date, model, variant, table.)
+
+### 2026-12-05 — baseline for 1.0 (nemotron-3.5-super-vl:free, ling-3.2-flash:free as fallback; one run each)
+
+Columns: area / short-side error; doors and windows found; **openings** = doors and windows on the right wall
+in order / total, and how many of those are within 300 mm; **items** = cabinets and appliances placed / total.
+"n/a" = the read room has a different number of walls, so per-wall placement can't be compared.
+Extraction places no items today, so items are 0 everywhere — this is the starting point Phase 1 has to move.
+
+**Measure one wall** (today's flow) — 0 of 5 good; 0 of 5 with openings right:
+
+| Kitchen | Sides | Area | Short side | Doors | Openings (placed) | Items |
+|---|---|---|---|---|---|---|
+| U-shaped | 4/4 | −23.5% | −18.7% | 1/1 | 2/2 (1) | 0/11 |
+| Cut-off corner | 4/5 | −12.5% | −16.7% | 1/1 | n/a | n/a |
+| Galley | 4/4 | +20% | +20% | 1/2 | 1/2 (0) | 0/8 |
+| One-wall | 4/4 | −40% | −16.7% | 1/1 | 2/2 (1) | 0/8 |
+| Chimney breast | 4/8 | −27.3% | −21.1% | 1/1 | n/a | n/a |
+
+**Measure two walls meeting at a corner** — 1 of 5 good; 0 of 5 with openings right:
+
+| Kitchen | Sides | Area | Short side | Doors | Openings (placed) | Items |
+|---|---|---|---|---|---|---|
+| U-shaped | 4/4 | 0% | 0% | 0/1 | 1/2 (1) | 0/11 |
+| Cut-off corner | 4/5 | −30% | −33.3% | 1/1 | n/a | n/a |
+| Galley | 4/4 | 0% | 0% | 1/2 | 1/2 (1) | 0/8 |
+| One-wall | 4/4 | 0% | 0% | 1/1 | 2/2 (1) | 0/8 |
+| Chimney breast | 4/8 | −63.7% | −60.5% | 1/1 | n/a | n/a |
+
+**Measure one wall + written description** — 2 of 5 good; 1 of 5 with openings right:
+
+| Kitchen | Sides | Area | Short side | Doors | Openings (placed) | Items |
+|---|---|---|---|---|---|---|
+| U-shaped | 4/4 | −29.4% | −25% | 1/1 | 2/2 (2) | 0/11 |
+| Cut-off corner | 5/5 | −61.7% | −61.1% | 1/1 | 2/2 (1) | 0/6 |
+| Galley | 4/4 | −4% | −4% | 2/2 | 2/2 (0) | 0/8 |
+| One-wall | 4/4 | −4% | 0% | 1/1 | 2/2 (1) | 0/8 |
+| Chimney breast | 8/8 | +28.2% | 0% | 1/1 | 2/2 (1) | 0/6 |
+
+**Measure two walls + description** — not run yet (the background run was stopped by the machine's
+low-memory guard; rerun with `npm run eval:extract -- --measure two --describe`).
+
+What this says:
+- A second measured wall fixes the size of rectangles exactly (3 of 3 rectangles at 0%), as expected; it
+  can't help a shape the model gets wrong. On the non-rectangles the eval's "wall to the right" was a short
+  segment (1500 mm chimney side), which the model stretched to a full side (−60%): measuring two *full*
+  walls matters, and the 1.1 sketch makes that moot.
+- The description is what fixes **shape**: the cut-off corner and chimney breast came back with the right
+  number of walls only when described, and the galley's second door appeared. But one measurement still
+  leaves the other direction guessed (−61% on the cut-off corner).
+- Openings land on the right wall far more often than they land in the right *place*: 9 of 10 on the
+  right wall with a description, but only 5 within 300 mm. Positions along the wall need the per-photo
+  readings of 1.3–1.4.
+- Supports the 1.1 direction (outline + sizes from the user) plus a description, and keeps the Phase 1
+  targets as written.
