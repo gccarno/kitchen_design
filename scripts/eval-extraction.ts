@@ -1,5 +1,5 @@
 /**
- * npm run eval:extract [-- <words from a kitchen's name>] [--no-measure] [--save <dir>] [--photos-only]
+ * npm run eval:extract [-- <words from a kitchen's name>] [--measure none|one|two] [--describe] [--save <dir>] [--photos-only]
  *
  * How well does the configured vision model read a room from photos? Renders
  * photos of each sample kitchen (whose true room is known), runs the same
@@ -7,6 +7,10 @@
  * Calls the real model in .env.local: one request per kitchen (two if the
  * first answer is rejected). With --save <dir> --photos-only it only writes the
  * sample photos and calls nothing.
+ *
+ * --measure: how many walls the user measured (default one; two = two walls
+ * meeting at a corner). --describe: also pass a written description of the
+ * room as the hint, as a user might type it.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +19,7 @@ import { extractRoom, providerFromEnv } from '../src/lib/llm';
 import { distance, type Point } from '../src/lib/plan/geometry';
 import { cornerViews } from '../src/lib/plan/room-photo';
 import type { Photo, Project } from '../src/lib/plan/schemas';
-import { scoreRoom, type RoomScore } from '../tests/support/room-score';
+import { scoreLayout, scoreRoom, type LayoutScore, type RoomScore } from '../tests/support/room-score';
 import { SHAPED_KITCHENS } from '../tests/support/sample-kitchens';
 import { buildExample, photoJpeg } from '../tests/support/sample-photos';
 
@@ -41,19 +45,29 @@ function wallToMeasure(truth: Project): { index: number; description: string } {
   return { index: lengths.indexOf(Math.max(...lengths)), description: 'the longest wall' };
 }
 
+function layoutColumns(layout: LayoutScore | undefined): string {
+  if (!layout?.comparable || !layout.openings || !layout.items) return 'layout n/a';
+  const o = layout.openings;
+  return `openings ${o.inOrder}/${o.want} placed ${o.placed}  items ${layout.items.placed}/${layout.items.want}`;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const measure = !args.includes('--no-measure');
   const photosOnly = args.includes('--photos-only');
-  const saveAt = args.indexOf('--save');
-  const saveDir = saveAt >= 0 ? args[saveAt + 1] : undefined;
-  const words = args.filter((a, i) => !a.startsWith('--') && (saveAt < 0 || i !== saveAt + 1)).map((w) => w.toLowerCase());
+  const describe = args.includes('--describe');
+  const valueOf = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+  const saveDir = valueOf('--save');
+  const measure = valueOf('--measure') ?? 'one';
+  if (!['none', 'one', 'two'].includes(measure)) throw new Error(`--measure must be none, one or two, not "${measure}"`);
+  const takesValue = new Set(['--save', '--measure']);
+  const words = args.filter((a, i) => !a.startsWith('--') && !takesValue.has(args[i - 1])).map((w) => w.toLowerCase());
   const kitchens = SHAPED_KITCHENS.filter((k) => words.every((w) => k.name.toLowerCase().includes(w)));
   if (kitchens.length === 0) throw new Error(`no sample kitchen matches "${words.join(' ')}"`);
 
   const catalog = loadCatalog();
   const provider = photosOnly ? undefined : providerFromEnv({ onCall: (call) => console.log(`    model call: ${JSON.stringify(call)}`) });
-  const rows: Array<{ name: string; seconds: number; score?: RoomScore; error?: string }> = [];
+  const rows: Array<{ name: string; seconds: number; score?: RoomScore; layout?: LayoutScore; error?: string }> = [];
+  if (provider) console.log(`variant: measure=${measure} describe=${describe ? 'yes' : 'no'}, model=${process.env.LLM_VISION_MODEL ?? process.env.LLM_MODEL ?? '(default)'}`);
 
   for (const example of kitchens) {
     const truth = buildExample(example, catalog);
@@ -69,16 +83,24 @@ async function main(): Promise<void> {
     }
     const wall = wallToMeasure(truth);
     const poly = truth.room.polygon as Point[];
-    const measurements = measure ? [{ description: wall.description, lengthMm: Math.round(distance(poly[wall.index], poly[(wall.index + 1) % poly.length])) }] : [];
+    const lengthOf = (i: number) => Math.round(distance(poly[i % poly.length], poly[(i + 1) % poly.length]));
+    const measurements = [
+      { description: wall.description, lengthMm: lengthOf(wall.index) },
+      // Walls run clockwise, so the next one is on the right as you face this one from inside: the two meet at a corner.
+      { description: `the wall to the right of ${wall.description}`, lengthMm: lengthOf(wall.index + 1) },
+    ].slice(0, { none: 0, one: 1, two: 2 }[measure]);
+    const hint = describe ? example.description : undefined;
 
-    console.log(`\n${example.name}: ${photos.length} photos${measure ? `, ${measurements[0].description} = ${measurements[0].lengthMm} mm` : ', nothing measured'}`);
+    console.log(`\n${example.name}: ${photos.length} photos${measurements.length ? `, ${measurements.map((m) => `${m.description} = ${m.lengthMm} mm`).join(', ')}` : ', nothing measured'}${hint ? `; described as "${hint}"` : ''}`);
     const started = Date.now();
     try {
       // An empty room of the same kind, as a new project has before its photos are read.
       const blank: Project = { ...truth, items: [], photos, room: { ...truth.room, polygon: [[0, 0], [3000, 0], [3000, 3000], [0, 3000]], walls: truth.room.walls.slice(0, 4), openings: [] } };
-      const result = await extractRoom({ project: blank, provider, measurements, readPhoto: async (photo) => jpegs[photos.indexOf(photo)] });
+      const result = await extractRoom({ project: blank, provider, measurements, hint, readPhoto: async (photo) => jpegs[photos.indexOf(photo)] });
       const score = scoreRoom(truth.room, result.room);
-      rows.push({ name: example.name, seconds: (Date.now() - started) / 1000, score });
+      // Extraction places no items today; scoring the read room with none says so honestly.
+      const layout = scoreLayout(truth, { ...blank, room: result.room, items: [] }, catalog);
+      rows.push({ name: example.name, seconds: (Date.now() - started) / 1000, score, layout });
       console.log(`    confidence ${result.confidence}; notes: ${result.notes}`);
       console.log(`    outline: ${JSON.stringify(result.room.polygon.map(([x, y]) => [Math.round(x), Math.round(y)]))}`);
       for (const w of result.warnings) console.log(`    warning: ${w}`);
@@ -93,11 +115,11 @@ async function main(): Promise<void> {
   for (const row of rows) {
     const s = row.score;
     const detail = s
-      ? `${s.good ? 'GOOD' : 'OFF '}  sides ${s.sides.got}/${s.sides.want}  area ${signed(s.areaErrorPct)}  long side ${signed(s.longSideErrorPct)}  short side ${signed(s.shortSideErrorPct)}  doors ${s.doors.got}/${s.doors.want}  windows ${s.windows.got}/${s.windows.want}`
+      ? `${s.good ? 'GOOD' : 'OFF '}  sides ${s.sides.got}/${s.sides.want}  area ${signed(s.areaErrorPct)}  long side ${signed(s.longSideErrorPct)}  short side ${signed(s.shortSideErrorPct)}  doors ${s.doors.got}/${s.doors.want}  windows ${s.windows.got}/${s.windows.want}  ${layoutColumns(row.layout)}`
       : `FAILED  ${row.error}`;
     console.log(`  ${row.name.padEnd(32)} ${row.seconds.toFixed(0).padStart(4)} s  ${detail}`);
   }
-  console.log(`\n${rows.filter((r) => r.score?.good).length} of ${rows.length} good.`);
+  console.log(`\n${rows.filter((r) => r.score?.good).length} of ${rows.length} good; ${rows.filter((r) => r.layout?.openingsGood).length} of ${rows.length} with doors and windows on the right walls, placed within 300 mm.`);
 }
 
 main().catch((err) => {
