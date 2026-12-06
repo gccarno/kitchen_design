@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { loadCatalog } from '@/lib/catalog/loader';
+import type { Command } from '@/lib/plan/commands';
 import type { Project } from '@/lib/plan/schemas';
-import { scoreRoom } from '../support/room-score';
+import { PLACED_WITHIN_MM, scoreLayout, scoreRoom } from '../support/room-score';
+import { SHAPED_KITCHENS, type KitchenExample } from '../support/sample-kitchens';
+import { buildExample } from '../support/sample-photos';
 
 type Room = Project['room'];
 
@@ -50,5 +54,87 @@ describe('scoreRoom', () => {
     expect(scoreRoom(truth, room(4000, 3000, ['door', 'door', 'window']))).toMatchObject({ doors: { want: 1, got: 2 }, good: false });
     const five: Room = { ...truth, polygon: [...truth.polygon.slice(0, 2), [4000, 1500], ...truth.polygon.slice(2)], walls: [...truth.walls, { id: 'e', thicknessMm: 100 }] };
     expect(scoreRoom(truth, five)).toMatchObject({ sides: { want: 4, got: 5 }, good: false });
+  });
+});
+
+const catalog = loadCatalog();
+const example = (name: string) => SHAPED_KITCHENS.find((k) => k.name.includes(name))!;
+const kitchen = (name: string, edit?: (k: KitchenExample) => KitchenExample) => buildExample((edit ?? ((k) => k))(example(name)), catalog);
+
+/** The same room, its outline starting one corner later: wall i becomes wall i - 1. */
+function startOneCornerLater(p: Project): Project {
+  const r = p.room;
+  return { ...p, room: { ...r, polygon: [...r.polygon.slice(1), r.polygon[0]], walls: [...r.walls.slice(1), r.walls[0]] } };
+}
+
+/** The same room, its outline drawn the other way round; openings keep their place on the wall. */
+function otherWayRound(p: Project): Project {
+  const r = p.room;
+  const n = r.polygon.length;
+  const polygon = [r.polygon[0], ...r.polygon.slice(1).reverse()];
+  const walls = r.walls.map((_, k) => r.walls[n - 1 - k]);
+  const length = (i: number) => {
+    const [a, b] = [r.polygon[i], r.polygon[(i + 1) % n]];
+    return Math.hypot(b[0] - a[0], b[1] - a[1]);
+  };
+  const openings = r.openings.map((o) => ({ ...o, positionMm: length(r.walls.findIndex((w) => w.id === o.wallId)) - o.positionMm - o.widthMm }));
+  return { ...p, room: { ...r, polygon, walls, openings } };
+}
+
+describe('scoreLayout', () => {
+  it('scores the true layout as perfect', () => {
+    const truth = kitchen('U-shaped');
+    const score = scoreLayout(truth, truth, catalog);
+    expect(score.comparable).toBe(true);
+    const n = score.items!.want;
+    expect(n).toBeGreaterThan(5);
+    expect(score.items).toEqual({ want: n, inOrder: n, placed: n, missing: 0, extra: 0, meanErrorMm: 0 });
+    expect(score.openings).toEqual({ want: 2, inOrder: 2, placed: 2, missing: 0, extra: 0, meanErrorMm: 0 });
+    expect(score.openingsGood).toBe(true);
+  });
+
+  it('matches walls when the outline starts at another corner or runs the other way', () => {
+    for (const name of ['galley', 'U-shaped', 'cut-off']) {
+      const truth = kitchen(name);
+      for (const got of [startOneCornerLater(truth), startOneCornerLater(startOneCornerLater(truth)), otherWayRound(truth), otherWayRound(startOneCornerLater(truth))]) {
+        const score = scoreLayout(truth, got, catalog);
+        expect(score.openingsGood, name).toBe(true);
+        expect(score.items!.placed, name).toBe(score.items!.want);
+      }
+    }
+  });
+
+  it('counts a shifted item as in order but not placed', () => {
+    const truth = kitchen('galley');
+    const shifted = kitchen('galley', (k) => ({
+      ...k,
+      commands: k.commands.map((c): Command => (c.type === 'addRun' && c.wall === 'w2' ? { ...c, from: 'end' } : c)),
+    }));
+    const { items } = scoreLayout(truth, shifted, catalog);
+    expect(items!.inOrder).toBe(items!.want);
+    expect(items!.placed).toBeLessThan(items!.want);
+    expect(items!.meanErrorMm).toBeGreaterThan(PLACED_WITHIN_MM);
+  });
+
+  it('counts nothing placed when the read room has no items', () => {
+    const truth = kitchen('U-shaped');
+    const score = scoreLayout(truth, { ...truth, items: [] }, catalog);
+    expect(score.items).toMatchObject({ inOrder: 0, placed: 0, missing: score.items!.want, extra: 0, meanErrorMm: null });
+    expect(score.openingsGood).toBe(true);
+  });
+
+  it('is not comparable when the sides differ', () => {
+    expect(scoreLayout(kitchen('chimney'), kitchen('U-shaped'), catalog)).toEqual({ comparable: false, openings: null, items: null, openingsGood: false });
+  });
+
+  it('fails openingsGood for a door on the wrong wall', () => {
+    const truth = kitchen('U-shaped');
+    const r = truth.room;
+    const doorWall = r.openings.find((o) => o.kind === 'door')!.wallId;
+    const otherWall = r.walls[(r.walls.findIndex((w) => w.id === doorWall) + 1) % 4].id;
+    const got = { ...truth, room: { ...r, openings: r.openings.map((o) => (o.kind === 'door' ? { ...o, wallId: otherWall, positionMm: 200 } : o)) } };
+    const score = scoreLayout(truth, got, catalog);
+    expect(score.openingsGood).toBe(false);
+    expect(score.openings).toMatchObject({ missing: 1, extra: 1 });
   });
 });

@@ -118,6 +118,16 @@ describe('wallElevations — which items', () => {
   });
 });
 
+describe('wallElevations — keepEmpty', () => {
+  it('keeps walls with nothing on them when asked', () => {
+    expect(wallElevations(kitchen([]), catalog)).toEqual([]);
+    const es = wallElevations(kitchen([], CW, [{ wallId: 'w2', kind: 'door', positionMm: 100, widthMm: 800, heightMm: 2000 }]), catalog, { keepEmpty: true });
+    expect(es.map((e) => e.wallIndex)).toEqual([0, 1, 2, 3]);
+    expect(es[0].pieces).toEqual([]);
+    expect(es[2].openings).toHaveLength(1);
+  });
+});
+
 describe('wallElevations — heights', () => {
   it('gives each kind of item its standard height', () => {
     const items = [

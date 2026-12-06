@@ -99,7 +99,8 @@ export function verticalPlacement(it: PlacedItem): Placement {
   return heightOf(it) ?? { kind: 'free', y: 0, h: it.sizeMm.h, plinthMm: 0 };
 }
 
-export function wallElevations(project: Project, catalog: Catalog): WallElevation[] {
+/** `keepEmpty`: also return walls with no items on them (their doors and windows still listed). */
+export function wallElevations(project: Project, catalog: Catalog, opts: { keepEmpty?: boolean } = {}): WallElevation[] {
   if (projectKind(project) === 'closet') return [];
   const { room } = project;
   const poly = room.polygon as Point[];
@@ -150,7 +151,7 @@ export function wallElevations(project: Project, catalog: Catalog): WallElevatio
         w: round2(x1 - x0),
       });
     }
-    if (pieces.length === 0) return;
+    if (pieces.length === 0 && !opts.keepEmpty) return;
     pieces.sort((p, q) => p.x - q.x || p.y - q.y);
 
     const openings: ElevationOpening[] = room.openings
