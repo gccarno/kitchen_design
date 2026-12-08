@@ -1,5 +1,6 @@
 /**
  * npm run eval:extract [-- <words from a kitchen's name>] [--measure none|one|two] [--describe] [--save <dir>] [--photos-only]
+ * npm run eval:extract -- --read-photos [<words>] [--describe]
  *
  * How well does the configured vision model read a room from photos? Renders
  * photos of each sample kitchen (whose true room is known), runs the same
@@ -8,6 +9,10 @@
  * first answer is rejected). With --save <dir> --photos-only it only writes the
  * sample photos and calls nothing.
  *
+ * --read-photos: instead, read each photo on its own (step 1.3) with the true
+ * room given and the walls each photo shows tagged, and score what it says is
+ * along each wall against the truth. One request per photo.
+ *
  * --measure: how many walls the user measured (default one; two = two walls
  * meeting at a corner). --describe: also pass a written description of the
  * room as the hint, as a user might type it.
@@ -15,12 +20,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadCatalog } from '../src/lib/catalog/loader';
-import { extractRoom, providerFromEnv } from '../src/lib/llm';
+import { extractRoom, providerFromEnv, readPhotoWalls, type LLMProvider } from '../src/lib/llm';
+import type { Catalog } from '../src/lib/catalog/loader';
 import { distance, type Point } from '../src/lib/plan/geometry';
-import { cornerViews } from '../src/lib/plan/room-photo';
+import { cornerViews, visibleWalls } from '../src/lib/plan/room-photo';
 import type { Photo, Project } from '../src/lib/plan/schemas';
-import { scoreLayout, scoreRoom, type LayoutScore, type RoomScore } from '../tests/support/room-score';
-import { SHAPED_KITCHENS } from '../tests/support/sample-kitchens';
+import { addPlacement, scoreLayout, scoreReading, scoreRoom, type LayoutScore, type PlacementScore, type RoomScore } from '../tests/support/room-score';
+import { SHAPED_KITCHENS, type KitchenExample } from '../tests/support/sample-kitchens';
 import { buildExample, photoJpeg } from '../tests/support/sample-photos';
 
 /** The app asks for 3–6 photos; more corners than that are thinned out evenly. */
@@ -45,6 +51,56 @@ function wallToMeasure(truth: Project): { index: number; description: string } {
   return { index: lengths.indexOf(Math.max(...lengths)), description: 'the longest wall' };
 }
 
+const fmt = (p: PlacementScore) => `${p.inOrder}/${p.want} in order, ${p.placed} placed${p.meanErrorMm === null ? '' : ` (mean ${p.meanErrorMm} mm off)`}${p.extra ? `, ${p.extra} extra` : ''}`;
+
+/** Step 1.3: read each sample photo on its own, with its walls tagged and the true room given, and score it. */
+async function readPhotos(kitchens: KitchenExample[], provider: LLMProvider, catalog: Catalog, describe: boolean): Promise<void> {
+  const all: Array<{ openings: PlacementScore; items: PlacementScore }> = [];
+  let failed = 0;
+  for (const example of kitchens) {
+    const truth = buildExample(example, catalog);
+    const cameras = thin(cornerViews(truth), MOST_PHOTOS);
+    const scores: typeof all = [];
+    console.log(`
+${example.name}: ${cameras.length} photos`);
+    for (const [i, camera] of cameras.entries()) {
+      const spans = visibleWalls(truth, camera).slice(0, 2);
+      const label = spans.map((s) => `wall ${truth.room.walls.findIndex((w) => w.id === s.wallId) + 1}`).join(' + ');
+      if (spans.length === 0) {
+        console.log(`  photo ${i + 1}: sees no wall, skipped`);
+        continue;
+      }
+      const photo: Photo = { id: `p${i}`, path: `photos/p${i}.jpg`, width: 1024, height: 768, walls: spans.map((s) => s.wallId) };
+      const started = Date.now();
+      try {
+        const reading = await readPhotoWalls({
+          project: { ...truth, items: [], photos: [photo] },
+          photo,
+          bytes: await photoJpeg(truth, camera),
+          provider,
+          hint: describe ? example.description : undefined,
+        });
+        const score = scoreReading(truth, reading, spans, catalog);
+        scores.push(score);
+        const said = reading.walls.map((w) => `[${w.elements.map((e) => e.kind).join(', ')}]`).join(' ');
+        console.log(`  photo ${i + 1} (${label}) ${((Date.now() - started) / 1000).toFixed(0)} s: openings ${fmt(score.openings)}; items ${fmt(score.items)}`);
+        console.log(`      read: ${said}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`  photo ${i + 1} (${label}) FAILED: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`);
+      }
+    }
+    if (scores.length) {
+      console.log(`  ${example.name} total: openings ${fmt(addPlacement(scores.map((s) => s.openings)))}; items ${fmt(addPlacement(scores.map((s) => s.items)))}`);
+    }
+    all.push(...scores);
+  }
+  console.log(`
+All photos (${all.length} read, ${failed} failed):`);
+  console.log(`  openings ${fmt(addPlacement(all.map((s) => s.openings)))}`);
+  console.log(`  items    ${fmt(addPlacement(all.map((s) => s.items)))}`);
+}
+
 function layoutColumns(layout: LayoutScore | undefined): string {
   if (!layout?.comparable || !layout.openings || !layout.items) return 'layout n/a';
   const o = layout.openings;
@@ -67,6 +123,10 @@ async function main(): Promise<void> {
   const catalog = loadCatalog();
   const provider = photosOnly ? undefined : providerFromEnv({ onCall: (call) => console.log(`    model call: ${JSON.stringify(call)}`) });
   const rows: Array<{ name: string; seconds: number; score?: RoomScore; layout?: LayoutScore; error?: string }> = [];
+  if (provider && args.includes('--read-photos')) {
+    console.log(`read photos: describe=${describe ? 'yes' : 'no'}, model=${process.env.LLM_VISION_MODEL ?? process.env.LLM_MODEL ?? '(default)'}`);
+    return readPhotos(kitchens, provider, catalog, describe);
+  }
   if (provider) console.log(`variant: measure=${measure} describe=${describe ? 'yes' : 'no'}, model=${process.env.LLM_VISION_MODEL ?? process.env.LLM_MODEL ?? '(default)'}`);
 
   for (const example of kitchens) {

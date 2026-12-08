@@ -8,6 +8,8 @@ import { alignSequences } from '@/lib/plan/align';
 import { polygonAreaMm2, polygonBounds, type Point } from '@/lib/plan/geometry';
 import type { Project } from '@/lib/plan/schemas';
 import { wallSequences, type WallElement, type WallSequence } from '@/lib/plan/wall-sequence';
+import type { VisibleWall } from '@/lib/plan/room-photo';
+import type { PhotoReading } from '@/lib/llm/read-photo';
 
 type Room = Project['room'];
 
@@ -114,23 +116,33 @@ export function matchWalls(truth: WallSequence[], got: WallSequence[]): number[]
   return best!.map;
 }
 
-function placement(pairs: Array<[WallElement[], WallElement[]]>): PlacementScore {
+/** An element to compare: its kind and centre along the wall (null when the reading gave no position). */
+interface Comparable {
+  kind: string;
+  centreMm: number | null;
+}
+
+function placement(pairs: Array<[Comparable[], Comparable[]]>): PlacementScore {
   const score = { want: 0, inOrder: 0, placed: 0, missing: 0, extra: 0 };
   let errorSum = 0;
+  let measured = 0;
   for (const [want, got] of pairs) {
     score.want += want.length;
-    for (const [i, j] of alignSequences(want, got, sameKind)) {
+    for (const [i, j] of alignSequences(want, got, (x, y) => x.kind === y.kind)) {
       if (i === null) score.extra += 1;
       else if (j === null) score.missing += 1;
       else {
-        const error = Math.abs(want[i].centreMm - got[j].centreMm);
         score.inOrder += 1;
+        const [a, b] = [want[i].centreMm, got[j].centreMm];
+        if (a === null || b === null) continue;
+        const error = Math.abs(a - b);
         if (error <= PLACED_WITHIN_MM) score.placed += 1;
         errorSum += error;
+        measured += 1;
       }
     }
   }
-  return { ...score, meanErrorMm: score.inOrder ? Math.round(errorSum / score.inOrder) : null };
+  return { ...score, meanErrorMm: measured ? Math.round(errorSum / measured) : null };
 }
 
 /**
@@ -148,4 +160,56 @@ export function scoreLayout(truth: Project, got: Project, catalog: Catalog): Lay
   const items = placement(split((e) => !isOpening(e)));
   const openingsGood = openings.missing === 0 && openings.extra === 0 && openings.placed === openings.want;
   return { comparable: true, openings, items, openingsGood };
+}
+
+/** Cabinets closer than this join one stretch, as a reading lists them. */
+const STRETCH_GAP_MM = 100;
+
+/**
+ * The truth as a photo reading would give it: only what lies (by centre) in
+ * `span`, plain base and corner cabinets merged into `cabinets` stretches,
+ * appliances and openings as they are. Things a reading can't name are dropped.
+ */
+export function readableSequence(seq: WallSequence, span?: { fromMm: number; toMm: number }): Array<{ kind: string; centreMm: number; widthMm: number }> {
+  const inSpan = seq.elements.filter((e) => e.kind !== 'other' && (!span || (e.centreMm >= span.fromMm && e.centreMm <= span.toMm)));
+  const out: Array<{ kind: string; left: number; right: number }> = [];
+  for (const e of inSpan) {
+    const [left, right] = [e.centreMm - e.widthMm / 2, e.centreMm + e.widthMm / 2];
+    const plain = e.kind === 'base' || e.kind === 'corner';
+    // Openings overlap cabinets along the wall; join only with the last cabinet-level element.
+    const last = [...out].reverse().find((o) => o.kind !== 'door' && o.kind !== 'window');
+    if (plain && last?.kind === 'cabinets' && left - last.right <= STRETCH_GAP_MM) last.right = Math.max(last.right, right);
+    else out.push({ kind: plain ? 'cabinets' : e.kind, left, right });
+  }
+  return out.map((o) => ({ kind: o.kind, centreMm: (o.left + o.right) / 2, widthMm: o.right - o.left }));
+}
+
+/** One photo's reading against the truth, on the walls (and parts of them) the photo shows. */
+export function scoreReading(truth: Project, reading: PhotoReading, spans: VisibleWall[], catalog: Catalog): { openings: PlacementScore; items: PlacementScore } {
+  const seqs = wallSequences(truth, catalog);
+  const isOpeningKind = (k: string) => k === 'door' || k === 'window';
+  const pairs = reading.walls.flatMap((w): Array<[Comparable[], Comparable[]]> => {
+    const i = truth.room.walls.findIndex((x) => x.id === w.wallId);
+    if (i < 0) return [];
+    const want = readableSequence(seqs[i], spans.find((s) => s.wallId === w.wallId));
+    const got = w.elements.map((e) => ({ kind: e.kind, centreMm: e.fromLeftMm === null ? null : e.fromLeftMm + e.widthMm / 2 }));
+    return [[want, got]];
+  });
+  const only = (keep: (k: string) => boolean) => pairs.map(([a, b]): [Comparable[], Comparable[]] => [a.filter((e) => keep(e.kind)), b.filter((e) => keep(e.kind))]);
+  return { openings: placement(only(isOpeningKind)), items: placement(only((k) => !isOpeningKind(k))) };
+}
+
+/** Sum of several placement scores (mean error weighted by the pairs measured). */
+export function addPlacement(scores: PlacementScore[]): PlacementScore {
+  const sum = (f: (s: PlacementScore) => number) => scores.reduce((t, s) => t + f(s), 0);
+  const withError = scores.filter((s) => s.meanErrorMm !== null);
+  const weight = withError.reduce((t, s) => t + s.inOrder, 0);
+  return {
+    want: sum((s) => s.want),
+    inOrder: sum((s) => s.inOrder),
+    placed: sum((s) => s.placed),
+    missing: sum((s) => s.missing),
+    extra: sum((s) => s.extra),
+    meanErrorMm: weight ? Math.round(withError.reduce((t, s) => t + s.meanErrorMm! * s.inOrder, 0) / weight) : null,
+  };
 }

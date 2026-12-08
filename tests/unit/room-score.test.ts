@@ -3,7 +3,10 @@ import { describe, it, expect } from 'vitest';
 import { loadCatalog } from '@/lib/catalog/loader';
 import type { Command } from '@/lib/plan/commands';
 import type { Project } from '@/lib/plan/schemas';
-import { PLACED_WITHIN_MM, scoreLayout, scoreRoom } from '../support/room-score';
+import { PLACED_WITHIN_MM, readableSequence, scoreLayout, scoreReading, scoreRoom } from '../support/room-score';
+import { wallSequences } from '@/lib/plan/wall-sequence';
+import type { PhotoReading } from '@/lib/llm/read-photo';
+import type { ReadKind } from '@/lib/llm/schemas';
 import { SHAPED_KITCHENS, type KitchenExample } from '../support/sample-kitchens';
 import { buildExample } from '../support/sample-photos';
 
@@ -136,5 +139,61 @@ describe('scoreLayout', () => {
     const score = scoreLayout(truth, got, catalog);
     expect(score.openingsGood).toBe(false);
     expect(score.openings).toMatchObject({ missing: 1, extra: 1 });
+  });
+});
+
+describe('readableSequence and scoreReading', () => {
+  it('merges plain and corner cabinets into stretches, keeping appliances apart', () => {
+    const truth = kitchen('U-shaped');
+    const [w1] = wallSequences(truth, catalog);
+    const items = readableSequence(w1).filter((e) => e.kind !== 'door' && e.kind !== 'window');
+    expect(items.map((e) => e.kind)).toEqual(['cabinets', 'sink', 'dishwasher', 'cabinets']);
+  });
+
+  it('keeps only what lies in the visible span', () => {
+    const truth = kitchen('galley');
+    const seqs = wallSequences(truth, catalog);
+    const w2 = seqs[1];
+    const all = readableSequence(w2);
+    const firstHalf = readableSequence(w2, { fromMm: 0, toMm: w2.lengthMm / 2 });
+    expect(firstHalf.length).toBeLessThan(all.length);
+    expect(firstHalf.every((e) => e.centreMm <= w2.lengthMm / 2)).toBe(true);
+  });
+
+  function readingFromTruth(truth: Project, wallIds: string[], withPositions: boolean): PhotoReading {
+    const seqs = wallSequences(truth, catalog);
+    return {
+      photoId: 'p',
+      confidence: 1,
+      notes: '',
+      walls: wallIds.map((id) => {
+        const seq = seqs[truth.room.walls.findIndex((w) => w.id === id)];
+        return {
+          wallId: id,
+          leftEndVisible: true,
+          rightEndVisible: true,
+          elements: readableSequence(seq).map((e) => ({ kind: e.kind as ReadKind, widthMm: e.widthMm, fromLeftMm: withPositions ? e.centreMm - e.widthMm / 2 : null, confidence: 1 })),
+        };
+      }),
+    };
+  }
+
+  it('scores a reading copied from the truth as all in order and placed', () => {
+    const truth = kitchen('U-shaped');
+    const ids = truth.room.walls.slice(0, 2).map((w) => w.id);
+    const score = scoreReading(truth, readingFromTruth(truth, ids, true), ids.map((wallId) => ({ wallId, fromMm: 0, toMm: 1e9 })), catalog);
+    expect(score.items.inOrder).toBe(score.items.want);
+    expect(score.items.placed).toBe(score.items.want);
+    expect(score.openings.placed).toBe(score.openings.want);
+    expect(score.items.want).toBeGreaterThan(3);
+  });
+
+  it('counts positions it was not given as in order but not placed', () => {
+    const truth = kitchen('U-shaped');
+    const ids = [truth.room.walls[0].id];
+    const score = scoreReading(truth, readingFromTruth(truth, ids, false), [{ wallId: ids[0], fromMm: 0, toMm: 1e9 }], catalog);
+    expect(score.items.inOrder).toBe(score.items.want);
+    expect(score.items.placed).toBe(0);
+    expect(score.items.meanErrorMm).toBeNull();
   });
 });
