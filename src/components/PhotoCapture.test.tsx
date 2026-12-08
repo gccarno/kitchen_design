@@ -247,7 +247,8 @@ describe('PhotoCapture', () => {
     const form = init.body as FormData;
     expect(form.get('projectId')).toBe(PROJECT);
     expect((form.get('file') as File).name).toBe('a.jpg');
-    expect(onPhotosChange).toHaveBeenLastCalledWith([photo('one'), photo('two')]);
+    // Reported from an effect after the list re-renders, so wait for it too.
+    await waitFor(() => expect(onPhotosChange).toHaveBeenLastCalledWith([photo('one'), photo('two')]));
   });
 
   it('shows an upload error and keeps going with the next file', async () => {
