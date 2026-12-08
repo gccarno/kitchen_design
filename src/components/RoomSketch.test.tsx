@@ -185,9 +185,10 @@ describe('RoomSketch', () => {
 
     it('warns when two measurements disagree about the scale', () => {
       sketchedSquare();
+      // Opposite walls: ×1.1 and ×1.3 average to ×1.2, leaving wall 1 300 mm long (9%).
       fireEvent.change(screen.getByLabelText(/wall 1 measured/i), { target: { value: '3300' } });
-      fireEvent.change(screen.getByLabelText(/wall 2 measured/i), { target: { value: '3600' } });
-      expect(screen.getByRole('alert').textContent).toMatch(/disagree.*11%/i);
+      fireEvent.change(screen.getByLabelText(/wall 3 measured/i), { target: { value: '3900' } });
+      expect(screen.getByRole('alert').textContent).toMatch(/disagree.*9%/i);
     });
 
     it('clearing a measurement returns the wall to its sketched length', () => {
