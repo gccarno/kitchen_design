@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { loadCatalog } from '@/lib/catalog/loader';
 import type { Command } from '@/lib/plan/commands';
 import type { Project } from '@/lib/plan/schemas';
-import { PLACED_WITHIN_MM, readableSequence, scoreLayout, scoreReading, scoreRoom } from '../support/room-score';
+import { PLACED_WITHIN_MM, readableSequence, scoreLayout, scoreProposal, scoreReading, scoreRoom } from '../support/room-score';
 import { wallSequences } from '@/lib/plan/wall-sequence';
 import type { PhotoReading } from '@/lib/llm/read-photo';
 import type { ReadKind } from '@/lib/llm/schemas';
@@ -195,5 +195,25 @@ describe('readableSequence and scoreReading', () => {
     expect(score.items.inOrder).toBe(score.items.want);
     expect(score.items.placed).toBe(0);
     expect(score.items.meanErrorMm).toBeNull();
+  });
+});
+
+describe('scoreProposal', () => {
+  it('scores the true layout as perfect, with cabinet stretches compared as stretches', () => {
+    const truth = kitchen('U-shaped');
+    const score = scoreProposal(truth, truth, catalog);
+    const n = score.items.want;
+    expect(n).toBeGreaterThan(2);
+    expect(score.items).toMatchObject({ inOrder: n, placed: n, extra: 0 });
+    expect(score.openings).toMatchObject({ want: 2, inOrder: 2, placed: 2 });
+    expect(score.openingsGood).toBe(true);
+  });
+
+  it('counts what is missing from an empty proposal', () => {
+    const truth = kitchen('U-shaped');
+    const score = scoreProposal(truth, { ...truth, items: [], room: { ...truth.room, openings: [] } }, catalog);
+    expect(score.items.inOrder).toBe(0);
+    expect(score.openings.missing).toBe(2);
+    expect(score.openingsGood).toBe(false);
   });
 });

@@ -199,6 +199,21 @@ export function scoreReading(truth: Project, reading: PhotoReading, spans: Visib
   return { openings: placement(only(isOpeningKind)), items: placement(only((k) => !isOpeningKind(k))) };
 }
 
+/**
+ * A proposal built on the true room (step 1.4) against the truth, wall by wall
+ * (same walls, no matching needed), as a reading sees it: plain cabinets as
+ * stretches, appliances and openings as they are. `openingsGood`: every wall
+ * has the right doors and windows, each within PLACED_WITHIN_MM.
+ */
+export function scoreProposal(truth: Project, got: Project, catalog: Catalog): { openings: PlacementScore; items: PlacementScore; openingsGood: boolean } {
+  const [want, read] = [wallSequences(truth, catalog), wallSequences(got, catalog)];
+  const isOpeningKind = (k: string) => k === 'door' || k === 'window';
+  const pairs = want.map((w, i): [Comparable[], Comparable[]] => [readableSequence(w), readableSequence(read[i])]);
+  const only = (keep: (k: string) => boolean) => pairs.map(([a, b]): [Comparable[], Comparable[]] => [a.filter((e) => keep(e.kind)), b.filter((e) => keep(e.kind))]);
+  const openings = placement(only(isOpeningKind));
+  return { openings, items: placement(only((k) => !isOpeningKind(k))), openingsGood: openings.missing === 0 && openings.extra === 0 && openings.placed === openings.want };
+}
+
 /** Sum of several placement scores (mean error weighted by the pairs measured). */
 export function addPlacement(scores: PlacementScore[]): PlacementScore {
   const sum = (f: (s: PlacementScore) => number) => scores.reduce((t, s) => t + f(s), 0);
