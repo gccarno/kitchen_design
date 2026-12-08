@@ -54,3 +54,12 @@ function intersect(p: Point, d: Point, q: Point, e: Point): Point | null {
   const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den;
   return [p[0] + d[0] * t, p[1] + d[1] * t];
 }
+
+/** True when wall i's start corner is on your left as you face it from inside the room. */
+export function startIsLeft(room: Room, i: number): boolean {
+  const n = room.polygon.length;
+  const [a, b] = [room.polygon[i], room.polygon[(i + 1) % n]];
+  const [nx, ny] = inwardNormal(room, i);
+  // Facing the wall, your right is (ny, −nx): the wall runs left to right when it points that way.
+  return (b[0] - a[0]) * ny + (b[1] - a[1]) * -nx > 0;
+}

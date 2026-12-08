@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { wallQuads, inwardNormal } from './walls';
+import { wallQuads, inwardNormal, startIsLeft } from './walls';
 import type { Room } from './schemas';
 
 const rect = (reverse = false): Room => {
@@ -84,5 +84,14 @@ describe('wallQuads', () => {
     const quads = wallQuads(room);
     close(quads[0][2], [1500, -100]);
     close(quads[1][3], [1500, -100]);
+  });
+});
+
+describe('startIsLeft', () => {
+  it('is true for every wall of a clockwise (y-down) room and false listed the other way round', () => {
+    for (let i = 0; i < 4; i++) {
+      expect(startIsLeft(rect(), i)).toBe(true);
+      expect(startIsLeft(rect(true), i)).toBe(false);
+    }
   });
 });

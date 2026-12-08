@@ -6,7 +6,7 @@
  */
 import type { Photo, Project } from '../plan/schemas';
 import { wallLengthMm } from '../plan/validate';
-import { inwardNormal } from '../plan/walls';
+import { startIsLeft } from '../plan/walls';
 import { askVisionWithOneRetry } from './ask';
 import { prepareVisionImage } from './images';
 import { buildReadPhotoPrompt, type ReadPromptWall } from './prompts';
@@ -51,13 +51,9 @@ export class PhotoReadError extends Error {
 function neighbours(project: Project, i: number): { leftNeighbour: number; rightNeighbour: number } {
   const { room } = project;
   const n = room.polygon.length;
-  const [a, b] = [room.polygon[i], room.polygon[(i + 1) % n]];
-  const [nx, ny] = inwardNormal(room, i);
-  // Facing the wall, your right is (ny, −nx): the wall runs left to right when it points that way.
-  const startIsLeft = (b[0] - a[0]) * ny + (b[1] - a[1]) * -nx > 0;
   const before = ((i - 1 + n) % n) + 1;
   const after = ((i + 1) % n) + 1;
-  return startIsLeft ? { leftNeighbour: before, rightNeighbour: after } : { leftNeighbour: after, rightNeighbour: before };
+  return startIsLeft(room, i) ? { leftNeighbour: before, rightNeighbour: after } : { leftNeighbour: after, rightNeighbour: before };
 }
 
 export async function readPhotoWalls(input: { project: Project; photo: Photo; bytes: Buffer; provider: LLMProvider; hint?: string }): Promise<PhotoReading> {
