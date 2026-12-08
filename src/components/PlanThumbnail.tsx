@@ -14,11 +14,13 @@ interface PlanThumbnailProps {
   onPickWall?: (wallId: string) => void;
   /** The wall to draw as picked. */
   selectedWallId?: string;
+  /** Several picked walls, in order: with two, the first is named "left" and the second "right". */
+  selectedWallIds?: string[];
 }
 
 
 /** Static top-down drawing of a room: outline, numbered walls, openings, and item footprints. */
-export default function PlanThumbnail({ room, items = [], bounds, label, className, onPickWall, selectedWallId }: PlanThumbnailProps) {
+export default function PlanThumbnail({ room, items = [], bounds, label, className, onPickWall, selectedWallId, selectedWallIds }: PlanThumbnailProps) {
   const poly = room.polygon as Point[];
   const b = bounds ?? polygonBounds(poly);
   const span = Math.max(b.maxX - b.minX, b.maxY - b.minY, 1);
@@ -67,13 +69,15 @@ export default function PlanThumbnail({ room, items = [], bounds, label, classNa
         room.walls.map((w, i) => {
           if (i >= poly.length) return null;
           const [p, q] = [poly[i], poly[(i + 1) % poly.length]];
-          const picked = w.id === selectedWallId;
+          const order = selectedWallIds?.indexOf(w.id) ?? -1;
+          const picked = w.id === selectedWallId || order >= 0;
+          const side = order < 0 ? '' : selectedWallIds!.length === 2 ? (order === 0 ? ', left' : ', right') : ', picked';
           return (
             <line
               key={w.id}
               role="button"
               tabIndex={0}
-              aria-label={`Wall ${i + 1}`}
+              aria-label={`Wall ${i + 1}${side}`}
               aria-pressed={picked}
               x1={p[0]}
               y1={p[1]}

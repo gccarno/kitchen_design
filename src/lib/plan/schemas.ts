@@ -84,6 +84,8 @@ const PhotoSchema = z.object({
   wallHint: z.enum(['north', 'east', 'south', 'west', 'unknown']).optional(),
   /** The user's words for what the photo shows ("sink wall"); passed to the vision model. */
   label: z.string().min(1).max(MAX_PHOTO_LABEL).optional(),
+  /** Wall ids this photo shows, left to right as seen in the photo (a corner shot shows two). */
+  walls: z.array(z.string().min(1)).min(1).max(2).optional(),
 });
 
 // A single JSON-Patch op (RFC 6902) — produced by the LLM and applied on user confirm.

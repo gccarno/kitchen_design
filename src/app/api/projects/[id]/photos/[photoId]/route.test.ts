@@ -177,6 +177,55 @@ describe('photo routes', () => {
     });
   });
 
+  describe('PATCH walls', () => {
+    const patch = (id: string, photoId: string, body: unknown) =>
+      PATCH(
+        new Request('http://localhost/x', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        ctx(id, photoId)
+      );
+    async function setup() {
+      const p = createProject(dataDir, { name: 'P' });
+      const photoId = await uploadPhoto(p.id);
+      return { id: p.id, photoId, walls: p.room.walls.map((w) => w.id) };
+    }
+
+    it('stores the walls a photo shows, in order, leaving the label alone', async () => {
+      const { id, photoId, walls } = await setup();
+      await patch(id, photoId, { label: 'sink wall' });
+      const res = await patch(id, photoId, { walls: [walls[1], walls[0]] });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { photo: { walls?: string[] } }).photo.walls).toEqual([walls[1], walls[0]]);
+      expect(loadProject(dataDir, id).photos[0]).toMatchObject({ label: 'sink wall', walls: [walls[1], walls[0]] });
+    });
+
+    it('clears the walls with an empty list', async () => {
+      const { id, photoId, walls } = await setup();
+      await patch(id, photoId, { walls: [walls[0]] });
+      expect((await patch(id, photoId, { walls: [] })).status).toBe(200);
+      expect(loadProject(dataDir, id).photos[0].walls).toBeUndefined();
+    });
+
+    it('leaves the walls alone when only the label changes', async () => {
+      const { id, photoId, walls } = await setup();
+      await patch(id, photoId, { walls: [walls[2]] });
+      await patch(id, photoId, { label: 'fridge' });
+      expect(loadProject(dataDir, id).photos[0].walls).toEqual([walls[2]]);
+    });
+
+    it('rejects an unknown wall id, a repeat, or more than two', async () => {
+      const { id, photoId, walls } = await setup();
+      for (const bad of [['nope'], [walls[0], walls[0]], walls.slice(0, 3), 'x', [3]]) {
+        expect((await patch(id, photoId, { walls: bad })).status).toBe(400);
+      }
+      expect(loadProject(dataDir, id).photos[0].walls).toBeUndefined();
+    });
+
+    it('rejects a body with neither label nor walls', async () => {
+      const { id, photoId } = await setup();
+      expect((await patch(id, photoId, {})).status).toBe(400);
+    });
+  });
+
   describe('DELETE /api/projects/[id]/photos/[photoId]', () => {
     const del = (id: string, photoId: string) => removePhoto(new Request('http://localhost/x', { method: 'DELETE' }), ctx(id, photoId));
 
