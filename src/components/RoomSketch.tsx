@@ -7,7 +7,7 @@ import { polygonSelfIntersects, signedPolygonArea, snapToGrid, type Point } from
 import { parseLength } from '@/lib/plan/length';
 import { formatLength } from '@/lib/plan/viewport';
 import LengthInput from './LengthInput';
-import { rescaleRoomToMeasurements, SCALE_DISAGREEMENT_WARN } from '@/lib/plan/scale';
+import { measuredInOneDirectionOnly, rescaleRoomToMeasurements, SCALE_DISAGREEMENT_WARN } from '@/lib/plan/scale';
 import type { Measurement, Room } from '@/lib/plan/schemas';
 import { wallLengthMm } from '@/lib/plan/validate';
 
@@ -16,6 +16,10 @@ interface RoomSketchProps {
   onSave: (room: Room) => void;
   /** The project's units: what a bare length means, and how lengths are shown. */
   units?: 'mm' | 'in';
+  /** The project's room: offered as a start ("Correct the current room"), keeping its walls, doors and windows. */
+  current?: Room;
+  /** Open straight on the current room (used when coming from a photo draft). */
+  startWithCurrent?: boolean;
 }
 
 /** The draw canvas covers a 10 m square — enough for any kitchen. */
@@ -31,16 +35,17 @@ type Mode = { kind: 'rectangle' } | { kind: 'draw'; points: Point[] };
  * on a grid, then type the measured length of one or two walls. The shape
  * you sketched (`base`) is kept separately from the measurements, and the
  * saved room is always `rescale(base + measurements)` — so adding a second
- * measurement never compounds an earlier rescale.
+ * measurement never compounds an earlier rescale. The current room (say, a
+ * draft read from photos) can be the shape too, keeping its doors and windows.
  */
-export default function RoomSketch({ onSave, units = 'mm' }: RoomSketchProps) {
+export default function RoomSketch({ onSave, units = 'mm', current, startWithCurrent = false }: RoomSketchProps) {
   const [mode, setMode] = useState<Mode>({ kind: 'rectangle' });
   // A bare number is in the project's units, so an inch project needs its own defaults (3000 would be 250 ft).
   const [width, setWidth] = useState(units === 'in' ? `10'` : '3000');
   const [depth, setDepth] = useState(units === 'in' ? `13'` : '4000');
-  const [base, setBase] = useState<Room | null>(null);
+  const [base, setBase] = useState<Room | null>(() => (startWithCurrent && current ? shapeOf(current) : null));
   // Typed measured lengths by wall id; only lengths that parse count.
-  const [measured, setMeasured] = useState<Record<string, string>>({});
+  const [measured, setMeasured] = useState<Record<string, string>>(() => (startWithCurrent && current ? typedMeasurements(current, units) : {}));
 
   const widthMm = parseLength(width, units);
   const depthMm = parseLength(depth, units);
@@ -51,6 +56,11 @@ export default function RoomSketch({ onSave, units = 'mm' }: RoomSketchProps) {
     setMeasured(
       Object.fromEntries(Object.entries(initialMeasured).map(([i, mm]) => [walls[Number(i)].id, mm]))
     );
+  }
+
+  function startFromCurrent(room: Room) {
+    setBase(shapeOf(room));
+    setMeasured(typedMeasurements(room, units));
   }
 
   function startOver() {
@@ -65,7 +75,11 @@ export default function RoomSketch({ onSave, units = 'mm' }: RoomSketchProps) {
       const mm = parseLength(measured[w.id] ?? '', units);
       return mm === null ? [] : [{ wallId: w.id, lengthMm: mm, source: 'user' as const }];
     });
-    return rescaleRoomToMeasurements(measurements.length > 0 ? { ...base, measurements } : base);
+    if (measurements.length === 0) return { ...rescaleRoomToMeasurements(base), oneWayOnly: false, measuredAny: false };
+    // A measured wall means the size is no longer only an estimate.
+    const { sizeEstimated: _estimated, ...measuredBase } = { ...base, measurements };
+    const withMeasurements: Room = measuredBase;
+    return { ...rescaleRoomToMeasurements(withMeasurements), oneWayOnly: measuredInOneDirectionOnly(withMeasurements), measuredAny: true };
   }, [base, measured, units]);
 
   if (base && result) {
@@ -92,6 +106,12 @@ export default function RoomSketch({ onSave, units = 'mm' }: RoomSketchProps) {
             </li>
           ))}
         </ol>
+        {!result.measuredAny && <p className="text-sm text-gray-600">Measure at least two walls that meet at a corner.</p>}
+        {result.oneWayOnly && (
+          <p className="text-sm text-gray-600">
+            You measured walls running one way only — measure one that meets them at a corner to fix the size the other way.
+          </p>
+        )}
         {result.residual > SCALE_DISAGREEMENT_WARN && (
           <p role="alert" className="text-sm text-amber-700">
             Your measurements disagree by {Math.round(result.residual * 100)}% — the sketched shape doesn&apos;t
@@ -199,6 +219,14 @@ export default function RoomSketch({ onSave, units = 'mm' }: RoomSketchProps) {
           Use rectangle
         </button>
       </div>
+      {current && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+          <button type="button" className="rounded border px-3 py-1" onClick={() => startFromCurrent(current)}>
+            Correct the current room
+          </button>
+          Keeps its shape, doors and windows; type the walls you measured.
+        </p>
+      )}
       <p className="text-sm text-gray-600">
         Not a rectangle?{' '}
         <button type="button" className="underline" onClick={() => setMode({ kind: 'draw', points: [] })}>
@@ -206,6 +234,19 @@ export default function RoomSketch({ onSave, units = 'mm' }: RoomSketchProps) {
         </button>
       </p>
     </section>
+  );
+}
+
+/** A room's shape to measure against: everything but its earlier measurements (which become the typed values). */
+function shapeOf(room: Room): Room {
+  const { measurements: _measurements, ...shape } = room;
+  return shape;
+}
+
+/** A room's measurements as the text the inputs show, by wall id. */
+function typedMeasurements(room: Room, units: 'mm' | 'in'): Record<string, string> {
+  return Object.fromEntries(
+    (room.measurements ?? []).map((m) => [m.wallId, units === 'in' ? formatLength(m.lengthMm, 'in') : String(Math.round(m.lengthMm))])
   );
 }
 

@@ -80,6 +80,7 @@ describe('RoomSketch', () => {
     it('has nothing to save before a shape exists', () => {
       render(<RoomSketch onSave={vi.fn()} />);
       expect(screen.queryByRole('button', { name: /save room/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /correct the current room/i })).toBeNull();
     });
   });
 
@@ -208,5 +209,80 @@ describe('RoomSketch', () => {
     fireEvent.click(screen.getByRole('button', { name: /use rectangle/i }));
     fireEvent.click(screen.getByRole('button', { name: /start over/i }));
     expect(screen.queryByRole('button', { name: /save room/i })).toBeNull();
+  });
+
+  describe('correcting the current room', () => {
+    const current = (extra: Partial<Room> = {}): Room => ({
+      polygon: [
+        [0, 0],
+        [3000, 0],
+        [3000, 4000],
+        [0, 4000],
+      ],
+      walls: ['a', 'b', 'c', 'd'].map((id) => ({ id, thicknessMm: 100 })),
+      openings: [{ id: 'door', wallId: 'b', kind: 'door', positionMm: 1000, widthMm: 800, heightMm: 2000 }],
+      ...extra,
+    });
+    const measure = (wall: number, value: string) => fireEvent.change(screen.getByLabelText(new RegExp(`wall ${wall} measured`, 'i')), { target: { value } });
+
+    it('offers the current room and keeps its doors, windows and wall ids', () => {
+      const onSave = vi.fn();
+      render(<RoomSketch onSave={onSave} current={current()} />);
+      fireEvent.click(screen.getByRole('button', { name: /correct the current room/i }));
+      measure(1, '3300');
+      measure(2, '3600');
+      fireEvent.click(screen.getByRole('button', { name: /save room/i }));
+      const room = savedRoom(onSave);
+      expect(room.walls.map((w) => w.id)).toEqual(['a', 'b', 'c', 'd']);
+      expect(wallLengthMm(room, 0)).toBeCloseTo(3300, 0);
+      expect(wallLengthMm(room, 1)).toBeCloseTo(3600, 0);
+      expect(room.openings).toHaveLength(1);
+      expect(room.openings[0]).toMatchObject({ id: 'door', wallId: 'b', heightMm: 2000 });
+      expect(room.openings[0].positionMm).toBeCloseTo(900);
+    });
+
+    it('clears the estimated-size flag only once a wall is measured', () => {
+      const keep = vi.fn();
+      const first = render(<RoomSketch onSave={keep} current={current({ sizeEstimated: true })} />);
+      fireEvent.click(screen.getByRole('button', { name: /correct the current room/i }));
+      fireEvent.click(screen.getByRole('button', { name: /save room/i }));
+      expect(savedRoom(keep).sizeEstimated).toBe(true);
+      first.unmount();
+
+      const clear = vi.fn();
+      render(<RoomSketch onSave={clear} current={current({ sizeEstimated: true })} />);
+      fireEvent.click(screen.getByRole('button', { name: /correct the current room/i }));
+      measure(1, '3300');
+      fireEvent.click(screen.getByRole('button', { name: /save room/i }));
+      expect(savedRoom(clear)).not.toHaveProperty('sizeEstimated');
+    });
+
+    it('prefills measurements already on the room, in feet and inches for an inch project', () => {
+      render(<RoomSketch onSave={vi.fn()} units="in" current={current({ measurements: [{ wallId: 'a', lengthMm: 3048, source: 'user' }] })} />);
+      fireEvent.click(screen.getByRole('button', { name: /correct the current room/i }));
+      expect((screen.getByLabelText(/wall 1 measured/i) as HTMLInputElement).value).toBe(`10' 0"`);
+      expect((screen.getByLabelText(/wall 2 measured/i) as HTMLInputElement).value).toBe('');
+    });
+
+    it('opens straight on the current room when asked', () => {
+      render(<RoomSketch onSave={vi.fn()} current={current()} startWithCurrent />);
+      expect(screen.getByLabelText(/wall 1 measured/i)).not.toBeNull();
+    });
+  });
+
+  it('asks for two walls meeting at a corner, and says when they only run one way', () => {
+    render(<RoomSketch onSave={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /use rectangle/i }));
+    const set = (wall: number, value: string) => fireEvent.change(screen.getByLabelText(new RegExp(`wall ${wall} measured`, 'i')), { target: { value } });
+    const text = () => document.body.textContent ?? '';
+    set(1, '');
+    set(2, '');
+    expect(text()).toMatch(/at least two walls that meet at a corner/i);
+    set(1, '3000');
+    set(3, '3000');
+    expect(text()).not.toMatch(/at least two walls/i);
+    expect(text()).toMatch(/one way only/i);
+    set(2, '4000');
+    expect(text()).not.toMatch(/one way only/i);
   });
 });
