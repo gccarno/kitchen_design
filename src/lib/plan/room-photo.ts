@@ -9,6 +9,7 @@
 import { pointInPolygon, pointToSegmentDistance, polygonCentroid, rotatedRectFootprint, type Point } from './geometry';
 import { buildScene, SCENE_COLORS, type Prism } from './scene3d';
 import type { Project } from './schemas';
+import { inwardNormal } from './walls';
 
 export interface Camera {
   /** Where the photographer stands, plan mm. */
@@ -77,6 +78,70 @@ export function cornerViews(project: Project, stepInMm = 450): Camera[] {
     while (step < furthest && crowded(at(step))) step = Math.min(furthest, step + 100);
     return { position: at(step), lookAt: centre };
   });
+}
+
+export interface VisibleWall {
+  wallId: string;
+  /** The visible part, mm from the wall's left end as seen from inside the room (elevation x). */
+  fromMm: number;
+  toMm: number;
+}
+
+const VISIBLE_SAMPLE_MM = 50;
+
+/**
+ * The walls a camera sees at least `minMm` of, left to right in the picture:
+ * what a person would tag the photo with. Only walls facing the camera, in
+ * front of it and inside its field of view count; things standing in the room
+ * don't hide them. Nothing from outside the room.
+ */
+export function visibleWalls(project: Project, camera: Camera, minMm = 1000): VisibleWall[] {
+  const { room } = project;
+  const poly = room.polygon as Point[];
+  if (!pointInPolygon(camera.position, poly)) return [];
+  const dx = camera.lookAt[0] - camera.position[0];
+  const dy = camera.lookAt[1] - camera.position[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const forward: Point = [dx / len, dy / len];
+  const right: Point = [-forward[1], forward[0]];
+  const halfFov = (((camera.fovDeg ?? DEFAULT_FOV_DEG) / 2) * Math.PI) / 180;
+
+  const seen: Array<VisibleWall & { screenX: number }> = [];
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length === 0 || i >= room.walls.length) return;
+    const [nx, ny] = inwardNormal(room, i);
+    // The camera must be on the room side of the wall.
+    if ((camera.position[0] - a[0]) * nx + (camera.position[1] - a[1]) * ny <= 0) return;
+    // Elevation x: from the wall's left end as you face it from inside (as wallElevations measures).
+    const fromStart = (b[0] - a[0]) * ny + (b[1] - a[1]) * -nx > 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    const steps = Math.max(1, Math.ceil(length / VISIBLE_SAMPLE_MM));
+    for (let k = 0; k <= steps; k++) {
+      const t = (k / steps) * length;
+      const p: Point = [a[0] + ((b[0] - a[0]) * t) / length, a[1] + ((b[1] - a[1]) * t) / length];
+      const rx = p[0] - camera.position[0];
+      const ry = p[1] - camera.position[1];
+      const d = rx * forward[0] + ry * forward[1];
+      if (d <= 0) continue;
+      if (Math.abs(Math.atan2(rx * right[0] + ry * right[1], d)) > halfFov) continue;
+      const x = fromStart ? t : length - t;
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+    }
+    if (hi - lo < minMm) return;
+    // Where the visible part's middle lands across the picture, for left-to-right order.
+    const mid = (lo + hi) / 2;
+    const t = fromStart ? mid : length - mid;
+    const m: Point = [a[0] + ((b[0] - a[0]) * t) / length, a[1] + ((b[1] - a[1]) * t) / length];
+    const mx = m[0] - camera.position[0];
+    const my = m[1] - camera.position[1];
+    const screenX = (mx * right[0] + my * right[1]) / (mx * forward[0] + my * forward[1]);
+    seen.push({ wallId: room.walls[i].id, fromMm: lo, toMm: hi, screenX });
+  });
+  return seen.sort((p, q) => p.screenX - q.screenX).map(({ screenX: _x, ...v }) => v);
 }
 
 export function renderRoomPhoto(project: Project, camera: Camera, size: { width: number; height: number } = { width: 1024, height: 768 }): RoomPhoto {

@@ -4,7 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { loadCatalog } from '../catalog/loader';
 import { compileCommands, type Command } from './commands';
 import { pointInPolygon, rotatedRectFootprint, type Point } from './geometry';
-import { cornerViews, renderRoomPhoto, type Camera, type RoomPhoto } from './room-photo';
+import { cornerViews, renderRoomPhoto, visibleWalls, type Camera, type RoomPhoto } from './room-photo';
+import { SHAPED_KITCHENS } from '../../../tests/support/sample-kitchens';
+import { buildExample } from '../../../tests/support/sample-photos';
+import { wallLengthMm } from './validate';
 import type { Project } from './schemas';
 
 const catalog = loadCatalog();
@@ -113,5 +116,48 @@ describe('cornerViews', () => {
     const footprint = rotatedRectFootprint([fridge.position.x, fridge.position.y], fridge.sizeMm.w, fridge.sizeMm.d, fridge.rotationDeg);
     expect(pointInPolygon(first.position, footprint)).toBe(false);
     expect(first.position[0]).toBeGreaterThan(cornerViews(room())[0].position[0]);
+  });
+});
+
+describe('visibleWalls', () => {
+  it('sees the wall straight ahead, and not a sliver at the edge of the picture', () => {
+    const r = room();
+    const seen = visibleWalls(r, { position: [2000, 2900], lookAt: [2000, 0] });
+    expect(seen.map((v) => v.wallId)).toEqual([r.room.walls[0].id]);
+    expect(seen[0].fromMm).toBeCloseTo(0, -2);
+    expect(seen[0].toMm).toBeCloseTo(4000, -2);
+  });
+
+  it('lists two walls from a corner left to right, each span inside its wall', () => {
+    const r = room();
+    const seen = visibleWalls(r, { position: [300, 2700], lookAt: [4000, 0] });
+    expect(seen.map((v) => v.wallId)).toEqual([r.room.walls[0].id, r.room.walls[1].id]);
+    seen.forEach((v) => {
+      const i = r.room.walls.findIndex((w) => w.id === v.wallId);
+      expect(v.fromMm).toBeGreaterThanOrEqual(0);
+      expect(v.toMm).toBeGreaterThan(v.fromMm);
+      expect(v.toMm).toBeLessThanOrEqual(wallLengthMm(r.room, i) + 1e-6);
+    });
+  });
+
+  it('measures spans from the left end as seen from inside the room', () => {
+    // Facing the right-hand wall (x = 4000) from inside, its left end is the top corner (y = 0).
+    // From (2000, 500) with a 75° lens it shows y = 0 … 500 + 2000·tan 37.5° ≈ 2035.
+    const r = room();
+    const seen = visibleWalls(r, { position: [2000, 500], lookAt: [4000, 500] }).find((v) => v.wallId === r.room.walls[1].id)!;
+    expect(seen.fromMm).toBeLessThan(60);
+    expect(seen.toMm).toBeGreaterThan(1975);
+    expect(seen.toMm).toBeLessThan(2095);
+  });
+
+  it('sees nothing from outside the room', () => {
+    expect(visibleWalls(room(), { position: [2000, -1000], lookAt: [2000, 1000] })).toEqual([]);
+  });
+
+  it('sees at least one wall from every corner view of every sample kitchen', () => {
+    for (const k of SHAPED_KITCHENS) {
+      const p = buildExample(k, catalog);
+      for (const cam of cornerViews(p)) expect(visibleWalls(p, cam).length, k.name).toBeGreaterThan(0);
+    }
   });
 });
