@@ -55,6 +55,8 @@ const project: Project = ProjectSchema.parse({
 const revision = () => document.querySelector('[data-revision]')?.getAttribute('data-revision');
 /** The Room step offers photos or a sketch; pick the sketch. */
 const chooseSketch = () => fireEvent.click(screen.getByRole('radio', { name: 'Sketch it' }));
+/** Pick the photo draft instead. */
+const choosePhotos = () => fireEvent.click(screen.getByRole('radio', { name: 'Draft from photos' }));
 
 /** The kitchen page works in steps; open the one with the panel a test needs. */
 const openStep = (name: 'Room' | 'Layout' | 'Finishes & cost' | 'Share') => fireEvent.click(screen.getByRole('tab', { name }));
@@ -179,6 +181,7 @@ describe('ProjectEditor', () => {
     render(<ProjectEditor initialProject={project} />);
     expect(screen.getByRole('heading', { name: 'Our kitchen' })).not.toBeNull();
     expect(screen.getByRole('img', { name: /current room/i })).not.toBeNull();
+    choosePhotos();
     expect(screen.getByRole('heading', { name: 'Photos' })).not.toBeNull();
     expect(screen.getByRole('button', { name: /get room from photos/i })).not.toBeNull();
     chooseSketch();
@@ -325,6 +328,7 @@ describe('ProjectEditor', () => {
       })
     );
     render(<ProjectEditor initialProject={withPhoto} />);
+    choosePhotos();
     fireEvent.click(screen.getByRole('button', { name: /get room from photos/i }));
     await act(() => vi.advanceTimersByTimeAsync(1500));
 
@@ -560,17 +564,40 @@ describe('ProjectEditor steps and units', () => {
     sessionStorage.clear();
   });
 
-  it('offers the room from photos or a sketch, one at a time, and remembers the choice for this tab', () => {
+  it('offers the sketch first, or a draft from photos, one at a time, and remembers the choice for this tab', () => {
     const first = render(<ProjectEditor initialProject={project} />);
-    expect((screen.getByRole('radio', { name: 'From photos' }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByRole('heading', { name: 'Photos' })).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /use rectangle/i })).toBeNull();
-    chooseSketch();
-    expect(screen.queryByRole('heading', { name: 'Photos' })).toBeNull();
+    expect((screen.getByRole('radio', { name: 'Sketch it' }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole('button', { name: /use rectangle/i })).not.toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Photos' })).toBeNull();
+    choosePhotos();
+    expect(screen.getByRole('heading', { name: 'Photos' })).not.toBeNull();
+    expect(screen.getByRole('heading', { name: /draft the outline from photos/i })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /use rectangle/i })).toBeNull();
     first.unmount();
     render(<ProjectEditor initialProject={project} />);
+    expect((screen.getByRole('radio', { name: 'Draft from photos' }) as HTMLInputElement).checked).toBe(true);
+    sessionStorage.clear();
+  });
+
+  it('sends a photo draft to the sketch for correction', () => {
+    const drafted = {
+      ...project,
+      revision: 2,
+      room: { ...project.room, openings: [{ id: 'o', wallId: 'b', kind: 'door' as const, positionMm: 500, widthMm: 800, heightMm: 2000 }] },
+    };
+    render(<ProjectEditor initialProject={drafted} />);
+    openStep('Room');
+    choosePhotos();
+    fireEvent.click(screen.getByRole('button', { name: /correct this room.s walls/i }));
     expect((screen.getByRole('radio', { name: 'Sketch it' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText(/wall 1 measured/i)).not.toBeNull();
+    sessionStorage.clear();
+  });
+
+  it('only offers to correct the room once there is one to correct', () => {
+    render(<ProjectEditor initialProject={project} />);
+    choosePhotos();
+    expect(screen.queryByRole('button', { name: /correct this room.s walls/i })).toBeNull();
     sessionStorage.clear();
   });
 
@@ -595,7 +622,7 @@ describe('ProjectEditor steps and units', () => {
     fireEvent.change(chat, { target: { value: 'move the fridge' } });
     openStep('Room');
     expect(screen.queryByRole('heading', { name: 'Catalog' })).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Photos' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /use rectangle/i })).not.toBeNull();
     openStep('Layout');
     expect((screen.getByLabelText(/ask for a change/i) as HTMLTextAreaElement).value).toBe('move the fridge');
   });

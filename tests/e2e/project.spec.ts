@@ -54,6 +54,7 @@ test('upload a photo and mark a reference box with the pointer (stored in natura
   const photoResponse = page.waitForResponse((r) => /\/api\/projects\/[^/]+\/photos\/[^/]+$/.test(r.url()), {
     timeout: 60_000,
   });
+  await page.getByRole('group', { name: 'Get the room' }).getByText('Draft from photos').click();
   await page.getByLabel('Choose photos').setInputFiles({ name: 'kitchen.jpg', mimeType: 'image/jpeg', buffer: jpeg });
   const served = await photoResponse;
   expect(served.status()).toBe(200);

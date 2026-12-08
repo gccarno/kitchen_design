@@ -79,9 +79,10 @@ function defaultStep(project: Project): StepId {
   return isUntouched(project) ? 'room' : 'layout';
 }
 
+// The sketch and the walls you measured set the room's size; photos only draft an outline to correct.
 const ROOM_SOURCES = [
-  ['photos', 'From photos'],
   ['sketch', 'Sketch it'],
+  ['photos', 'Draft from photos'],
 ] as const;
 type RoomSource = (typeof ROOM_SOURCES)[number][0];
 const isRoomSource = (v: unknown): v is RoomSource => ROOM_SOURCES.some(([s]) => s === v);
@@ -137,7 +138,13 @@ export default function ProjectEditor({ initialProject, optionCount, groupId }: 
     }
   }, null);
   const [chosenRoomSource, setRoomSource] = useState<RoomSource | null>(null);
-  const roomSource = chosenRoomSource ?? rememberedRoomSource ?? 'photos';
+  const roomSource = chosenRoomSource ?? rememberedRoomSource ?? 'sketch';
+  // Bumped to reopen the sketch on the current room (from a photo draft); the key remounts it.
+  const [correcting, setCorrecting] = useState(0);
+  function correctCurrentRoom() {
+    setCorrecting((n) => n + 1);
+    chooseRoomSource('sketch');
+  }
   function chooseRoomSource(next: RoomSource) {
     setRoomSource(next);
     try {
@@ -442,7 +449,8 @@ export default function ProjectEditor({ initialProject, optionCount, groupId }: 
             'room',
             <>
               <p className="text-sm text-gray-600">
-                Get the room in first: add photos, or sketch it. Doors, windows and corners are edited right on the plan.
+                Get the room in first: sketch it and type the walls you measured — that sets its size. Or let the AI
+                draft the outline from photos, then correct it here. Doors, windows and corners are edited right on the plan.
               </p>
               <fieldset className="flex flex-col gap-1 text-sm">
                 <legend className="mb-1 font-medium">Get the room</legend>
@@ -469,7 +477,7 @@ export default function ProjectEditor({ initialProject, optionCount, groupId }: 
                   <PhotoCapture projectId={project.id} initialPhotos={project.photos} onPhotosChange={setPhotos} />
                 </section>
                 <section className="flex flex-col gap-3">
-                  <h2 className="text-lg font-semibold">Room from photos</h2>
+                  <h2 className="text-lg font-semibold">Draft the outline from photos</h2>
                   <ExtractPanel
                     projectId={project.id}
                     hasPhotos={project.photos.length > 0}
@@ -477,11 +485,25 @@ export default function ProjectEditor({ initialProject, optionCount, groupId }: 
                     photoLabels={project.photos.flatMap((p) => (p.label ? [p.label] : []))}
                     onProposal={propose}
                   />
+                  {project.revision > 0 && (
+                    <p className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+                      <button type="button" className="rounded border px-3 py-1" onClick={correctCurrentRoom}>
+                        Correct this room’s walls
+                      </button>
+                      Type the lengths you measured; the draft keeps its doors and windows.
+                    </p>
+                  )}
                 </section>
               </div>
               <section hidden={roomSource !== 'sketch'} className={`${roomSource === 'sketch' ? 'flex' : 'hidden'} flex-col gap-3`}>
                 <h2 className="text-lg font-semibold">Sketch the room</h2>
-                <RoomSketch units={project.units} onSave={(room) => propose(proposalForRoom(project, room, 'Sketched room'))} />
+                <RoomSketch
+                  key={correcting}
+                  units={project.units}
+                  current={project.revision > 0 ? project.room : undefined}
+                  startWithCurrent={correcting > 0}
+                  onSave={(room) => propose(proposalForRoom(project, room, 'Sketched room'))}
+                />
               </section>
               {project.room.sizeEstimated ? (
                 <section id="confirm-size" className="flex scroll-mt-4 flex-col gap-3">

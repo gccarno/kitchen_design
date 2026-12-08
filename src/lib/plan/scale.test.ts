@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { rescaleRoomToMeasurements, rescaleToKnownLength, SCALE_DISAGREEMENT_WARN } from './scale';
+import { measuredInOneDirectionOnly, rescaleRoomToMeasurements, rescaleToKnownLength, SCALE_DISAGREEMENT_WARN } from './scale';
 import { wallLengthMm } from './validate';
 import type { PlacedItem, Room } from './schemas';
 
@@ -53,8 +53,21 @@ describe('rescaleRoomToMeasurements', () => {
   });
 
   it('averages the scale from two measurements and reports the residual', () => {
-    // Wall 0 says ×1.1, wall 1 says ×0.9 → average 1.0. Wall 1 then comes out
-    // at 4000 vs a measured 3600: residual = 400 / 3600 ≈ 0.111.
+    // Opposite walls: wall 0 says ×1.1, wall 2 says ×0.9 → average 1.0. Wall 2 then comes out
+    // at 3000 vs a measured 2700: residual = 300 / 2700 ≈ 0.111.
+    const room = rectRoom(3000, 4000, {
+      measurements: [
+        { wallId: 'w0', lengthMm: 3300, source: 'user' },
+        { wallId: 'w2', lengthMm: 2700, source: 'user' },
+      ],
+    });
+    const r = rescaleRoomToMeasurements(room);
+    expect(r.scale).toBeCloseTo(1.0);
+    expect(r.residual).toBeCloseTo(300 / 2700);
+    expect(r.residual).toBeGreaterThan(SCALE_DISAGREEMENT_WARN);
+  });
+
+  it('scales each axis to two walls that meet at a corner', () => {
     const room = rectRoom(3000, 4000, {
       measurements: [
         { wallId: 'w0', lengthMm: 3300, source: 'user' },
@@ -62,9 +75,79 @@ describe('rescaleRoomToMeasurements', () => {
       ],
     });
     const r = rescaleRoomToMeasurements(room);
-    expect(r.scale).toBeCloseTo(1.0);
-    expect(r.residual).toBeCloseTo(400 / 3600);
-    expect(r.residual).toBeGreaterThan(SCALE_DISAGREEMENT_WARN);
+    expect(wallLengthMm(r.room, 0)).toBeCloseTo(3300, 0);
+    expect(wallLengthMm(r.room, 1)).toBeCloseTo(3600, 0);
+    expect(r.residual).toBeLessThan(1e-6);
+    expect(r.scaleXY[0]).toBeCloseTo(1.1);
+    expect(r.scaleXY[1]).toBeCloseTo(0.9);
+    expect(r.scale).toBeCloseTo(Math.sqrt(1.1 * 0.9));
+  });
+
+  it('scales a turned room along its own walls, keeping its right angles', () => {
+    // A 3000 × 4000 rectangle turned 30°.
+    const [c, n] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const turn = ([x, y]: [number, number]): [number, number] => [x * c - y * n, x * n + y * c];
+    const room = rectRoom(3000, 4000, {
+      measurements: [
+        { wallId: 'w0', lengthMm: 3300, source: 'user' },
+        { wallId: 'w1', lengthMm: 3600, source: 'user' },
+      ],
+    });
+    const r = rescaleRoomToMeasurements({ ...room, polygon: room.polygon.map(turn) });
+    expect(wallLengthMm(r.room, 0)).toBeCloseTo(3300, 0);
+    expect(wallLengthMm(r.room, 1)).toBeCloseTo(3600, 0);
+    expect(wallLengthMm(r.room, 2)).toBeCloseTo(3300, 0);
+    const [a, b, d] = [r.room.polygon[0], r.room.polygon[1], r.room.polygon[2]];
+    const dot = (b[0] - a[0]) * (d[0] - b[0]) + (b[1] - a[1]) * (d[1] - b[1]);
+    expect(Math.abs(dot)).toBeLessThan(1);
+  });
+
+  it('keeps a uniform scale when the measured walls face each other', () => {
+    const r = rescaleRoomToMeasurements(
+      rectRoom(3000, 4000, {
+        measurements: [
+          { wallId: 'w0', lengthMm: 3300, source: 'user' },
+          { wallId: 'w2', lengthMm: 3300, source: 'user' },
+        ],
+      })
+    );
+    expect(r.scaleXY[0]).toBeCloseTo(1.1);
+    expect(r.scaleXY[1]).toBeCloseTo(1.1);
+    expect(wallLengthMm(r.room, 1)).toBeCloseTo(4400);
+  });
+
+  it('falls back to uniform for diagonal walls only', () => {
+    // Five sides; wall 2 runs at 45° from (4000, 2000) to (3000, 3000).
+    const five: Room = {
+      polygon: [
+        [0, 0],
+        [4000, 0],
+        [4000, 2000],
+        [3000, 3000],
+        [0, 3000],
+      ],
+      walls: [0, 1, 2, 3, 4].map((i) => ({ id: `w${i}`, thicknessMm: 100 })),
+      openings: [],
+      measurements: [{ wallId: 'w2', lengthMm: Math.SQRT2 * 1100, source: 'user' }],
+    };
+    const r = rescaleRoomToMeasurements(five);
+    expect(r.scaleXY[0]).toBeCloseTo(1.1);
+    expect(r.scaleXY[1]).toBeCloseTo(1.1);
+    for (const [x, y] of r.room.polygon) expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+  });
+
+  it('keeps doors and windows at the same fraction along their walls', () => {
+    const room = rectRoom(3000, 4000, {
+      openings: [{ id: 'd', wallId: 'w1', kind: 'door', positionMm: 1000, widthMm: 800, heightMm: 2000 }],
+      measurements: [
+        { wallId: 'w0', lengthMm: 3300, source: 'user' },
+        { wallId: 'w1', lengthMm: 3600, source: 'user' },
+      ],
+    });
+    const [door] = rescaleRoomToMeasurements(room).room.openings;
+    expect(door.positionMm).toBeCloseTo(900);
+    expect(door.widthMm).toBeCloseTo(720);
+    expect(door.heightMm).toBe(2000);
   });
 
   it('reports a small residual when two measurements agree', () => {
@@ -158,5 +241,17 @@ describe('rescaleToKnownLength', () => {
   it('rejects a wall or opening that is not in the room', () => {
     expect(() => rescaleToKnownLength({ room: estimated(), items: [] }, { kind: 'wall', id: 'zzz' }, 3000)).toThrow(/unknown wall/);
     expect(() => rescaleToKnownLength({ room: estimated(), items: [] }, { kind: 'opening', id: 'zzz' }, 900)).toThrow(/unknown opening/);
+  });
+});
+
+describe('measuredInOneDirectionOnly', () => {
+  const measured = (...ids: string[]) => rectRoom(3000, 4000, { measurements: ids.map((wallId) => ({ wallId, lengthMm: 1000, source: 'user' as const })) });
+  it('is true when every measured wall runs the same way', () => {
+    expect(measuredInOneDirectionOnly(measured('w0'))).toBe(true);
+    expect(measuredInOneDirectionOnly(measured('w0', 'w2'))).toBe(true);
+  });
+  it('is false for walls meeting at a corner, or nothing measured', () => {
+    expect(measuredInOneDirectionOnly(measured('w0', 'w1'))).toBe(false);
+    expect(measuredInOneDirectionOnly(measured())).toBe(false);
   });
 });

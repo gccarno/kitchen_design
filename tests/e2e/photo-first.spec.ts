@@ -8,6 +8,7 @@ test('photos with no tape measure → an estimated room → confirm one real siz
   const { id } = await createProject(page, 'Photo first');
 
   const photo = readFileSync(join(__dirname, 'fixtures', 'kitchen-photo.jpg'));
+  await page.getByRole('group', { name: 'Get the room' }).getByText('Draft from photos').click();
   await page.getByLabel('Choose photos').setInputFiles({ name: 'kitchen-photo.jpg', mimeType: 'image/jpeg', buffer: photo });
   await expect.poll(() => projectJson(id).photos.length).toBe(1);
 

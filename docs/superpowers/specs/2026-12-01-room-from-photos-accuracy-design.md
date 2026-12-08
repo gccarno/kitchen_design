@@ -6,7 +6,7 @@ Status: approved by the user (2026-12-02); Phase 1 in progress. This document is
 ## Progress
 
 - [x] Phase 1.0 — Scoring test covers items and the new inputs; baseline numbers recorded (3 of 4 variants; "two walls + description" still to run)
-- [ ] Phase 1.1 — Room shell from the sketch + measured walls (no shape guessing)
+- [x] Phase 1.1 — Room shell from the sketch + measured walls (no shape guessing) — sketch is the default; photo reading is a draft to correct; measured walls both ways set width and depth
 - [ ] Phase 1.2 — Photos tagged with the wall(s) they show
 - [ ] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order
 - [ ] Phase 1.4 — Cross-check the readings and build one proposal
@@ -234,8 +234,22 @@ Extraction places no items today, so items are 0 everywhere — this is the star
 | One-wall | 4/4 | −4% | 0% | 1/1 | 2/2 (1) | 0/8 |
 | Chimney breast | 8/8 | +28.2% | 0% | 1/1 | 2/2 (1) | 0/6 |
 
-**Measure two walls + description** — not run yet (the background run was stopped by the machine's
-low-memory guard; rerun with `npm run eval:extract -- --measure two --describe`).
+**Measure two walls + description** — run 2026-12-08 with 1.1's width-and-depth fit — 3 of 5 good;
+1 of 5 with openings right:
+
+| Kitchen | Sides | Area | Short side | Doors | Openings (placed) | Items |
+|---|---|---|---|---|---|---|
+| U-shaped | 4/4 | 0% | 0% | 1/1 | 2/2 (2) | 0/11 |
+| Cut-off corner | 5/5 | −32.8% | −33.3% | 1/1 | 2/2 (1) | 0/6 |
+| Galley | 4/4 | 0% | 0% | 2/2 | 2/2 (0) | 0/8 |
+| One-wall | 4/4 | 0% | 0% | 1/1 | 2/2 (1) | 0/8 |
+| Chimney breast | 4/8 | −63.7% | −60.5% | 1/1 | n/a | n/a |
+
+Every rectangle is now exact, with every door and window on the right wall. Both misses are the eval's
+choice of second wall on the non-rectangles: "the wall to the right" is a 2400 mm part-wall (cut-off
+corner) and the 1500 mm chimney side, which the model stretched across the room. In the app after 1.1
+the outline comes from the sketch, so the model no longer sets shape or size at all; what it still
+gets wrong is *where* along a wall things are (6 of 10 openings within 300 mm), which is 1.3–1.4's job.
 
 What this says:
 - A second measured wall fixes the size of rectangles exactly (3 of 3 rectangles at 0%), as expected; it

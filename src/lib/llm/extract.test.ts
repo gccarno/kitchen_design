@@ -213,9 +213,10 @@ describe('extractRoom', () => {
   });
 
   it('warns when two measurements disagree', async () => {
-    const r = await run(new StubProvider([answer({ measuredWalls: [0, 1] })]), [
+    // Opposite walls of the same length, measured very differently.
+    const r = await run(new StubProvider([answer({ measuredWalls: [0, 2] })]), [
       { description: 'sink wall', lengthMm: 4400 },
-      { description: 'side wall', lengthMm: 2700 },
+      { description: 'opposite wall', lengthMm: 2700 },
     ]);
     expect(r.warnings.join(' ')).toMatch(/disagree/i);
   });
