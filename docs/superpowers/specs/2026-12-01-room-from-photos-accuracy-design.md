@@ -9,7 +9,7 @@ Status: approved by the user (2026-12-02); Phase 1 in progress. This document is
 - [x] Phase 1.1 — Room shell from the sketch + measured walls (no shape guessing) — sketch is the default; photo reading is a draft to correct; measured walls both ways set width and depth
 - [x] Phase 1.2 — Photos tagged with the wall(s) they show — tap 1–2 walls (left first) per photo; coverage shown under the grid
 - [x] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order — reader + checks + scoring; the job wiring moved to 1.4 (its result is the proposal)
-- [ ] Phase 1.4 — Cross-check the readings and build one proposal
+- [x] Phase 1.4 — Cross-check the readings and build one proposal — built (job + "Read the photos" panel); far from the targets on the samples (see Results log): positions are the weak point
 - [ ] Phase 1.5 — Review UI: agreement per wall, uncertain items flagged
 - [ ] Phase 1 check on the user's own kitchen (only with the user's go-ahead)
 - [ ] Phase 2 — ARCore measuring (native plugin), with the AI labelling what the camera sees
@@ -290,4 +290,32 @@ What this says, for 1.4:
 - **Stretches of cabinets are the strongest signal**, and the commonest error is a stretch split or merged
   differently from the truth (24 extras). Alignment in 1.4 should merge adjacent `cabinets` before comparing.
 - Positions are only given when a corner is in view; corner shots (two walls) give them more often.
+
+### 2026-12-08 — 1.4 whole proposal (nemotron-3.5-super-vl:free; true room without its doors, windows or units; photos tagged)
+
+`npm run eval:extract -- --propose`: per kitchen, every photo read (1.3), cross-checked, fitted to the walls and
+committed, then scored against the truth with cabinets compared as stretches (`scoreProposal`). 23 photos, one
+answer rejected once (then fine); **no wall had a disagreement**, so no follow-up requests were made. 6–12 min a kitchen.
+
+| Kitchen | Photos | Openings in order (placed) | Items in order (placed) | Extra items |
+|---|---|---|---|---|
+| U-shaped | 4 | 2/2 (0) | 5/10 (2) | 1 |
+| Cut-off corner | 5 | 1/2 (1), 1 extra | 2/6 (0) | 4 |
+| Galley | 4 | 1/2 (0) | 2/8 (1) | 2 |
+| One-wall | 4 | 2/2 (0), mean 1275 mm off | 1/6 (0) | 1 |
+| Chimney breast | 6 | 2/2 (1) | 2/6 (0) | 7 |
+| **All** | 23 | **8/10 (2)**, mean 583 mm off | **12/36 (3)**, mean 762 mm off | 15 |
+
+Targets: every opening right in 4 of 5 kitchens → **0 of 5**; items 80% placed → **8%**.
+
+What this says:
+- **Order is about as good as one photo's (≈ ⅓ of items), and positions did not improve.** Most readings give no
+  `fromLeftMm` (no corner in view), so the fit packs units from the wall's left end; cross-checking can't fix a
+  position nobody gave. Positions need another source: the photo's own geometry (where in the frame each element
+  sits, against the walls' known ends) or Phase 2's AR.
+- **No disagreements were found** because the photos mostly see different stretches of a wall (one end each); the
+  end-hidden rule merges rather than conflicts. The follow-up request is in place but went unused here.
+- **The chimney-breast kitchen's walls 2–5 are in no photo**: 6 corner views of an 8-wall room, two walls tagged each.
+  The coverage line (1.2) warns the user; the sample photo set is thin for this room.
+- Fridges are still read as `tall`; wide tall units become fridges in the fit (≥ 750 mm), which helped on the U-shape.
 
