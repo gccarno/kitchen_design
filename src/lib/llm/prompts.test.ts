@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ExtractedRoomSchema, refineExtractedRoom, OpeningKindSchema } from './schemas';
-import { buildExtractRoomPrompt, buildReadPhotoPrompt, READ_PROMPT_VERSION } from './prompts';
+import { buildExtractRoomPrompt, buildReadPhotoPrompt, buildResolveWallPrompt, READ_PROMPT_VERSION } from './prompts';
+import type { ReadKind } from './schemas';
 
 describe('refineExtractedRoom', () => {
   const baseValid = ExtractedRoomSchema.parse({
@@ -241,5 +242,34 @@ describe('buildReadPhotoPrompt', () => {
 
   it('passes the user hint along', () => {
     expect(buildReadPhotoPrompt({ walls, tagged: true, hint: 'galley kitchen' }).user).toContain('galley kitchen');
+  });
+});
+
+describe('buildResolveWallPrompt', () => {
+  const wall = { number: 2, lengthMm: 3400, position: 'only' as const, leftNeighbour: 1, rightNeighbour: 3 };
+  const prompt = (between: [ReadKind | null, ReadKind | null]) =>
+    buildResolveWallPrompt({
+      wall,
+      photoCount: 2,
+      agreed: ['window', 'range'],
+      conflicts: [{ between, sides: [{ photos: [1], kinds: ['sink'] }, { photos: [2], kinds: ['dishwasher'] }] }],
+    });
+
+  it('names each disagreement and the photos on each side', () => {
+    const { system, user } = prompt(['window', 'range']);
+    expect(user).toContain('Between the window and the range, photo 1 shows a sink and photo 2 shows a dishwasher.');
+    expect(user).toMatch(/Wall 2.*3400 mm/);
+    expect(user).toMatch(/window, range/);
+    expect(system).toContain(`v${READ_PROMPT_VERSION}`);
+  });
+
+  it('calls a slot at the end of the wall by its end', () => {
+    expect(prompt([null, 'window']).user).toContain('Between the left end of the wall and the window');
+    expect(prompt(['range', null]).user).toContain('Between the range and the right end of the wall');
+  });
+
+  it('asks for the same JSON shape as reading one photo', () => {
+    const shape = (s: string) => s.slice(s.indexOf('Return this exact JSON shape'));
+    expect(shape(prompt(['window', 'range']).system)).toBe(shape(buildReadPhotoPrompt({ walls: [wall], tagged: true }).system));
   });
 });

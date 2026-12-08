@@ -6,10 +6,11 @@
  */
 import type { Photo, Project } from '../plan/schemas';
 import { wallLengthMm } from '../plan/validate';
+import type { CheckedWall } from '../plan/cross-check';
 import { startIsLeft } from '../plan/walls';
 import { askVisionWithOneRetry } from './ask';
 import { prepareVisionImage } from './images';
-import { buildReadPhotoPrompt, type ReadPromptWall } from './prompts';
+import { buildReadPhotoPrompt, buildResolveWallPrompt, type ReadPromptWall } from './prompts';
 import type { LLMProvider } from './provider';
 import { checkPhotoReading, PhotoReadingSchema, type ReadKind } from './schemas';
 
@@ -83,4 +84,38 @@ export async function readPhotoWalls(input: { project: Project; photo: Photo; by
       return { wallId: room.walls[number - 1].id, leftEndVisible: w.leftEndVisible, rightEndVisible: w.rightEndVisible, elements: w.elements };
     }),
   };
+}
+
+/**
+ * One request with every photo of this wall, settling what they disagree on:
+ * the whole wall again, left to right. Null when the answer is rejected twice.
+ */
+export async function resolveWall(input: {
+  project: Project;
+  wall: CheckedWall;
+  photos: Array<{ photo: Photo; bytes: Buffer }>;
+  provider: LLMProvider;
+  hint?: string;
+}): Promise<WallReading | null> {
+  const { project, wall } = input;
+  const i = project.room.walls.findIndex((w) => w.id === wall.wallId);
+  if (i < 0) return null;
+  const promptWall: ReadPromptWall = { number: i + 1, lengthMm: wallLengthMm(project.room, i), position: 'only', ...neighbours(project, i) };
+  const numberOf = new Map(input.photos.map(({ photo }, k) => [photo.id, k + 1]));
+  const prompt = buildResolveWallPrompt({
+    wall: promptWall,
+    photoCount: input.photos.length,
+    agreed: wall.elements.filter((e) => e.status !== 'conflict').map((e) => e.kind),
+    conflicts: wall.conflicts.map((c) => ({
+      between: c.between,
+      sides: c.sides.map((s) => ({ photos: s.photoIds.flatMap((id) => (numberOf.has(id) ? [numberOf.get(id)!] : [])), kinds: s.kinds })),
+    })),
+    hint: input.hint,
+  });
+  const images = await Promise.all(input.photos.map(async ({ bytes }) => (await prepareVisionImage(bytes)).image));
+  const offered = [{ number: promptWall.number, lengthMm: promptWall.lengthMm }];
+  const result = await askVisionWithOneRetry(input.provider, prompt, images, PhotoReadingSchema, (answer) => checkPhotoReading(answer, offered, true));
+  if (!result.ok) return null;
+  const w = result.value.walls[0];
+  return { wallId: wall.wallId, leftEndVisible: w.leftEndVisible, rightEndVisible: w.rightEndVisible, elements: w.elements };
 }

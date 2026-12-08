@@ -5,6 +5,7 @@
  */
 
 import type { ReferenceObject } from '../plan/schemas';
+import type { ReadKind } from './schemas';
 
 export const PROMPT_VERSION = '1.4.0';
 
@@ -180,9 +181,9 @@ export function buildRefinePrompt(input: RefinePromptInput): { system: string; u
   return { system, user };
 }
 
-// --- Reading one photo (room-from-photos step 1.3) ---
+// --- Reading one photo (room-from-photos step 1.3), and settling disagreements (1.4) ---
 
-export const READ_PROMPT_VERSION = '1.0.0';
+export const READ_PROMPT_VERSION = '1.1.0';
 
 export interface ReadPromptWall {
   /** 1-based, the room's wall order. */
@@ -194,15 +195,12 @@ export interface ReadPromptWall {
   rightNeighbour: number;
 }
 
-/**
- * Ask for what stands along each wall a photo shows, in order. The room's
- * outline and sizes are already known, so the model only says *what* is where.
- */
-export function buildReadPhotoPrompt(input: { walls: ReadPromptWall[]; tagged: boolean; hint?: string }): { system: string; user: string } {
-  const system = [
+/** The read prompts' shared rules and answer shape, after a paragraph saying what is given. */
+function readSystemPrompt(task: string): string {
+  return [
     `You read kitchen photos for a kitchen design app. (read prompt v${READ_PROMPT_VERSION})`,
     '',
-    'The room has already been measured. You are given one photo and the walls it shows. For each wall, list what stands against it, in order from its LEFT end to its RIGHT end, as you see it standing in the room facing that wall (the photo\'s left is the wall\'s left).',
+    task,
     '',
     'Kinds:',
     '- "door", "window": openings in the wall.',
@@ -225,14 +223,72 @@ export function buildReadPhotoPrompt(input: { walls: ReadPromptWall[]; tagged: b
     '  "notes": "<short>"',
     '}',
   ].join('\n');
+}
 
-  const describe = (w: ReadPromptWall) => {
-    const where = w.position === 'left' ? 'on the left of the photo' : w.position === 'right' ? 'on the right of the photo' : w.position === 'only' ? 'filling the photo' : '';
-    return `- Wall ${w.number}: ${Math.round(w.lengthMm)} mm long${where ? `, ${where}` : ''}; Wall ${w.leftNeighbour} meets its left end and Wall ${w.rightNeighbour} its right end.`;
-  };
+const describeWall = (w: ReadPromptWall) => {
+  const where = w.position === 'left' ? 'on the left of the photo' : w.position === 'right' ? 'on the right of the photo' : w.position === 'only' ? 'filling the photo' : '';
+  return `- Wall ${w.number}: ${Math.round(w.lengthMm)} mm long${where ? `, ${where}` : ''}; Wall ${w.leftNeighbour} meets its left end and Wall ${w.rightNeighbour} its right end.`;
+};
+
+/**
+ * Ask for what stands along each wall a photo shows, in order. The room's
+ * outline and sizes are already known, so the model only says *what* is where.
+ */
+export function buildReadPhotoPrompt(input: { walls: ReadPromptWall[]; tagged: boolean; hint?: string }): { system: string; user: string } {
+  const system = readSystemPrompt(
+    'The room has already been measured. You are given one photo and the walls it shows. For each wall, list what stands against it, in order from its LEFT end to its RIGHT end, as you see it standing in the room facing that wall (the photo\'s left is the wall\'s left).'
+  );
   const lines = input.tagged
-    ? ['This photo shows these walls:', ...input.walls.map(describe), '', 'List every one of them.']
-    : ['The room\'s walls:', ...input.walls.map(describe), '', 'Say which one or two of these walls the photo shows, and list only those.'];
+    ? ['This photo shows these walls:', ...input.walls.map(describeWall), '', 'List every one of them.']
+    : ['The room\'s walls:', ...input.walls.map(describeWall), '', 'Say which one or two of these walls the photo shows, and list only those.'];
+  if (input.hint) lines.push('', `What the user says about the room: ${input.hint}`);
+  return { system, user: lines.join('\n') };
+}
+
+const KIND_NAME: Record<ReadKind, string> = {
+  door: 'a door',
+  window: 'a window',
+  sink: 'a sink',
+  dishwasher: 'a dishwasher',
+  range: 'a range',
+  fridge: 'a fridge',
+  tall: 'a tall unit',
+  cabinets: 'cabinets',
+};
+const theKind = (k: ReadKind) => (k === 'cabinets' ? 'the cabinets' : `the ${KIND_NAME[k].replace(/^an? /, '')}`);
+const listKinds = (ks: ReadKind[]) => (ks.length ? ks.map((k) => KIND_NAME[k]).join(' then ') : 'nothing');
+
+/**
+ * Ask about one wall that several photos disagree on: all its photos at once,
+ * what they agreed on, and each disagreement, for the whole wall again.
+ */
+export function buildResolveWallPrompt(input: {
+  wall: ReadPromptWall;
+  photoCount: number;
+  agreed: ReadKind[];
+  conflicts: Array<{ between: [ReadKind | null, ReadKind | null]; sides: Array<{ photos: number[]; kinds: ReadKind[] }> }>;
+  hint?: string;
+}): { system: string; user: string } {
+  const system = readSystemPrompt(
+    'The room has already been measured. You are given several photos of ONE wall, taken from different places, that were read differently. Look at all of them together and list what stands against the wall, in order from its LEFT end to its RIGHT end, as you see it standing in the room facing that wall. Answer for this one wall only.'
+  );
+  const photos = (ns: number[]) => (ns.length === 1 ? `photo ${ns[0]}` : `photos ${ns.join(' and ')}`);
+  const disagreements = input.conflicts.map(({ between: [before, after], sides }) => {
+    const from = before ? theKind(before) : 'the left end of the wall';
+    const to = after ? theKind(after) : 'the right end of the wall';
+    const said = sides.map((s) => `${photos(s.photos)} ${s.photos.length === 1 ? 'shows' : 'show'} ${listKinds(s.kinds)}`).join(' and ');
+    return `- Between ${from} and ${to}, ${said}.`;
+  });
+  const lines = [
+    `There are ${input.photoCount} photos of this wall:`,
+    describeWall(input.wall),
+    '',
+    `The photos agree on these, left to right: ${input.agreed.length ? input.agreed.join(', ') : 'nothing yet'}.`,
+    'They disagree here:',
+    ...disagreements,
+    '',
+    'Look again and list the whole wall, left to right, once.',
+  ];
   if (input.hint) lines.push('', `What the user says about the room: ${input.hint}`);
   return { system, user: lines.join('\n') };
 }

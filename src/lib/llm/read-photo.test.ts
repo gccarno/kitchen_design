@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import sharp from 'sharp';
 import type { z } from 'zod';
-import { PhotoReadError, readPhotoWalls } from './read-photo';
+import { PhotoReadError, readPhotoWalls, resolveWall } from './read-photo';
+import type { CheckedWall } from '../plan/cross-check';
 import { LLMRequestError, LLMResponseError } from './openai-compatible';
 import type { LLMProvider, VisionRequest } from './provider';
 import { ProjectSchema, type Photo, type Project } from '../plan/schemas';
@@ -114,5 +115,32 @@ describe('readPhotoWalls', () => {
     const boom = new LLMRequestError('down');
     const err = await read(new StubProvider([boom]), photo(['a'])).catch((e: unknown) => e);
     expect(err).toBe(boom);
+  });
+});
+
+describe('resolveWall', () => {
+  const checked: CheckedWall = {
+    wallId: 'a',
+    photoIds: ['p1', 'p2'],
+    leftEndSeen: true,
+    rightEndSeen: true,
+    elements: [],
+    conflicts: [{ group: 0, between: ['window', null], sides: [{ photoIds: ['p1'], kinds: ['sink'] }, { photoIds: ['p2'], kinds: ['dishwasher'] }] }],
+  };
+  const photos = () => ['p1', 'p2'].map((id) => ({ photo: { ...photo(['a']), id }, bytes: jpeg }));
+
+  it('sends every photo of the wall in one request and returns its reading', async () => {
+    const provider = new StubProvider([reading([wall(1, [sink])])]);
+    const r = await resolveWall({ project, wall: checked, photos: photos(), provider });
+    expect(provider.requests).toHaveLength(1);
+    expect(provider.requests[0].images).toHaveLength(2);
+    expect(provider.requests[0].user).toContain('photo 1 shows a sink and photo 2 shows a dishwasher');
+    expect(r).toMatchObject({ wallId: 'a', elements: [expect.objectContaining({ kind: 'sink' })] });
+  });
+
+  it('returns null when the answer is rejected twice', async () => {
+    const provider = new StubProvider([reading([wall(3)]), reading([wall(3)])]);
+    expect(await resolveWall({ project, wall: checked, photos: photos(), provider })).toBeNull();
+    expect(provider.requests).toHaveLength(2);
   });
 });
