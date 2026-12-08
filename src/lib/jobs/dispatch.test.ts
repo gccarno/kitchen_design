@@ -125,6 +125,20 @@ describe('ensureProgress', () => {
     expect(run).toHaveBeenCalledWith(job.id);
   });
 
+  it('gives a read job time for every call it may make', async () => {
+    const env = { LLM_TIMEOUT_MS: '120000' };
+    expect(staleJobMs(env, 'read')).toBe(24 * (120000 + 60000) + 60000);
+    expect(staleJobMs(env, 'extract')).toBe(2 * (120000 + 60000) + 60000);
+    expect(staleJobMs(env)).toBe(staleJobMs(env, 'extract'));
+    const store = await getJobStore(null);
+    const job = await store.create(PROJECT, 'read', {});
+    await store.claim(job.id);
+    const run = vi.fn(async () => {});
+    clock.now += 30 * 60 * 1000; // eight photos and a few follow-ups take this long
+    expect(await ensureProgress((await store.get(job.id))!, { env, run, now: () => clock.now })).toBe('noop');
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('never presumes a job dead in under 5 minutes, whatever the timeout', () => {
     expect(staleJobMs({})).toBe(STALE_JOB_MS);
     expect(staleJobMs({ LLM_TIMEOUT_MS: '1000' })).toBe(STALE_JOB_MS);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { proposalFromExtraction, proposalForPlan, proposalForPricing, proposalForRoom, proposalForUnits } from './proposal';
+import { proposalFromExtraction, proposalFromReading, proposalForPlan, proposalForPricing, proposalForRoom, proposalForUnits } from './proposal';
 import { commitRevision } from './diff';
 import { ProjectSchema, type Room } from './schemas';
 
@@ -116,5 +116,29 @@ describe('proposalFromExtraction', () => {
     });
     expect(p.reasoning).toEqual([{ model: 'a/m:free', outcome: 'ok', text: 'Photo 1 shows the sink wall.' }]);
     expect(proposalFromExtraction({ patch: [], baseRevision: 4, confidence: 0.6, notes: 'n', warnings: [], reasoning: 'x' })).not.toHaveProperty('reasoning');
+  });
+});
+
+describe('proposalFromReading', () => {
+  it("carries the photo reading into an llm proposal, with the models' reasoning", () => {
+    const p = proposalFromReading({
+      patch: [{ op: 'replace', path: '/name', value: 'x' }],
+      baseRevision: 5,
+      summary: 'Doors, windows and units from photos',
+      confidence: 0.7,
+      notes: '',
+      warnings: ['Wall 3 isn\'t in any photo, so nothing was placed on it.'],
+      reasoning: [{ model: 'a/m:free', outcome: 'ok', text: 'The sink is under the window.' }],
+    });
+    expect(p).toEqual({
+      patch: [{ op: 'replace', path: '/name', value: 'x' }],
+      baseRevision: 5,
+      summary: 'Doors, windows and units from photos',
+      source: 'llm',
+      confidence: 0.7,
+      notes: '',
+      warnings: ['Wall 3 isn\'t in any photo, so nothing was placed on it.'],
+      reasoning: [{ model: 'a/m:free', outcome: 'ok', text: 'The sink is under the window.' }],
+    });
   });
 });

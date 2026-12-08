@@ -2,7 +2,7 @@
 
 import type { ReasoningTrace } from '../llm/reasoning';
 
-export const JOB_KINDS = ['extract', 'refine'] as const;
+export const JOB_KINDS = ['extract', 'refine', 'read'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 export const JOB_STATUSES = ['queued', 'running', 'done', 'failed'] as const;

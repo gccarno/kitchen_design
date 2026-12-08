@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import {
   extractRoom,
+  readRoom,
   refineCloset,
   refinePlan,
   type ClosetRefineResult,
   type ExtractRoomResult,
   type LLMProvider,
+  type ReadRoomResult,
   type RefineResult,
 } from '../llm';
 import { loadCatalog } from '../catalog/loader';
@@ -37,6 +39,9 @@ export const RefineInputSchema = z.object({
 });
 export type RefineInput = z.infer<typeof RefineInputSchema>;
 
+/** The body of POST .../read. */
+export const ReadInputSchema = z.object({ hint: z.string().trim().max(500).optional() });
+
 export type HandlerArgs = { storage: Storage; project: Project; input: unknown; provider: LLMProvider };
 
 /** Room outline from the project's photos. Throws ExtractionError / LLMRequestError / other. */
@@ -65,4 +70,20 @@ export async function runRefine({
   return projectKind(project) === 'closet'
     ? refineCloset({ project, provider, message, history })
     : refinePlan({ project, catalog: loadCatalog(), provider, message, history });
+}
+
+/** Doors, windows and units read from the project's photos, as one proposal. Throws ReadRoomError / LLMRequestError / other. */
+export async function runRead({ storage, project, input, provider }: HandlerArgs): Promise<ReadRoomResult> {
+  const { hint } = ReadInputSchema.parse(input ?? {});
+  return readRoom({
+    project,
+    catalog: loadCatalog(),
+    provider,
+    hint,
+    readPhoto: async (photo) => {
+      const bytes = await readPhoto(storage, project.id, photo);
+      if (!bytes) throw new Error(`photo file missing: ${photo.id}`);
+      return bytes;
+    },
+  });
 }

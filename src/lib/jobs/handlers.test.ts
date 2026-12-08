@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LLMProvider } from '../llm';
 import { getStorageFor, newProject } from '../storage';
-import { runExtract, runRefine } from './handlers';
+import { runExtract, runRead, runRefine } from './handlers';
 
 const unused = async (): Promise<never> => {
   throw new Error('unused');
@@ -30,5 +30,6 @@ describe('handlers', () => {
     const project = newProject({ name: 'P' });
     await expect(runRefine({ storage, project, input: { message: '' }, provider })).rejects.toThrow();
     await expect(runExtract({ storage, project, input: { measurements: 'x' }, provider })).rejects.toThrow();
+    await expect(runRead({ storage, project, input: { hint: 'x'.repeat(501) }, provider })).rejects.toThrow();
   });
 });

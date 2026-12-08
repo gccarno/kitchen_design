@@ -26,6 +26,7 @@ export function providerDetail(calls: LLMCallEvent[]): string | undefined {
 const HAND_HINT: Record<JobKind, string> = {
   extract: 'You can still sketch the room by hand.',
   refine: 'You can still edit the plan by hand.',
+  read: 'You can still add doors, windows and units by hand.',
 };
 
 /**
@@ -52,6 +53,6 @@ export function toJobError(err: unknown, kind: JobKind = 'extract'): JobError {
   console.error(`${kind} job failed unexpectedly: ${name}: ${message}`);
   return {
     status: 500,
-    error: `unexpected server error during ${kind === 'extract' ? 'extraction' : 'refinement'}`,
+    error: `unexpected server error during ${kind === 'extract' ? 'extraction' : kind === 'read' ? 'photo reading' : 'refinement'}`,
   };
 }

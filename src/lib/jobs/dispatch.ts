@@ -1,5 +1,7 @@
 import { authEnabled } from '../auth/config';
-import { getJobStore } from './index';
+import { MAX_RESOLVE_CALLS } from '../llm/read-room';
+import { MAX_PHOTOS } from '../storage/limits';
+import { getJobStore, type JobKind } from './index';
 import { runJob } from './run';
 import { JOB_NEVER_STARTED, type Job, type RequeueOutcome } from './types';
 
@@ -15,8 +17,11 @@ export type DispatchOpts = {
 export const WORKER_TIMEOUT_MS = 2000;
 /** The shortest time a running job is given before it is presumed dead. */
 export const STALE_JOB_MS = 5 * 60 * 1000;
-/** LLM calls one job makes at most (extract, refine and closet each retry a bad answer once). */
-const LLM_CALLS_PER_JOB = 2;
+/**
+ * LLM calls one job makes at most: extract, refine and closet each retry a bad answer once; a read
+ * job reads every photo and asks again about a few walls, each retried once.
+ */
+const LLM_CALLS_PER_JOB: Record<JobKind, number> = { extract: 2, refine: 2, read: 2 * MAX_PHOTOS + 2 * MAX_RESOLVE_CALLS };
 /** Mirrors openai-compatible.ts: the default per-call timeout, and the rate-limit waiting allowed per call. */
 const DEFAULT_LLM_TIMEOUT_MS = 60_000;
 const LLM_RATE_LIMIT_WAIT_MS = 60_000;
@@ -28,9 +33,9 @@ const STALE_MARGIN_MS = 60_000;
  * reasoning models), and never under STALE_JOB_MS. Requeueing a job that is still running would
  * call the model again and, after MAX_JOB_ATTEMPTS, fail a job that was about to succeed.
  */
-export function staleJobMs(env: Record<string, string | undefined> = process.env): number {
+export function staleJobMs(env: Record<string, string | undefined> = process.env, kind: JobKind = 'extract'): number {
   const timeout = Number(env.LLM_TIMEOUT_MS) || DEFAULT_LLM_TIMEOUT_MS;
-  return Math.max(STALE_JOB_MS, LLM_CALLS_PER_JOB * (timeout + LLM_RATE_LIMIT_WAIT_MS) + STALE_MARGIN_MS);
+  return Math.max(STALE_JOB_MS, LLM_CALLS_PER_JOB[kind] * (timeout + LLM_RATE_LIMIT_WAIT_MS) + STALE_MARGIN_MS);
 }
 export const MAX_JOB_ATTEMPTS = 3;
 /** A job still `queued` this long after creation was never started (e.g. the server restarted). */
@@ -91,7 +96,7 @@ export async function ensureProgress(job: Job, opts: DispatchOpts = {}): Promise
     await dispatchJob(job.id, opts);
     return 'requeued';
   }
-  const outcome = await store.requeueStale(job.id, staleJobMs(opts.env ?? process.env), MAX_JOB_ATTEMPTS);
+  const outcome = await store.requeueStale(job.id, staleJobMs(opts.env ?? process.env, job.kind), MAX_JOB_ATTEMPTS);
   if (outcome === 'requeued') await dispatchJob(job.id, opts);
   return outcome;
 }

@@ -5,7 +5,7 @@ import type { ReasoningTrace } from '../llm/reasoning';
 import { reportJobFailure } from '../monitoring';
 import { getStorageFor } from '../storage';
 import { providerDetail, toJobError } from './errors';
-import { runExtract, runRefine, type HandlerArgs } from './handlers';
+import { runExtract, runRead, runRefine, type HandlerArgs } from './handlers';
 import { getJobStore, jobOwner, type JobKind } from './index';
 
 export type RunDeps = {
@@ -72,6 +72,8 @@ function runHandler(kind: JobKind, args: HandlerArgs): Promise<unknown> {
       return runExtract(args);
     case 'refine':
       return runRefine(args);
+    case 'read':
+      return runRead(args);
     default: {
       const unknownKind: never = kind;
       throw new Error(`unknown job kind: ${String(unknownKind)}`);

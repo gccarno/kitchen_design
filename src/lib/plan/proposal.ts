@@ -81,6 +81,31 @@ export function proposalFromExtraction(r: ExtractionResponse): Proposal {
   };
 }
 
+/** The fields of the read job's result a proposal needs. */
+export interface ReadingResponse {
+  patch: JsonPatchOp[];
+  baseRevision: number;
+  summary: string;
+  confidence: number;
+  notes: string;
+  warnings: string[];
+  /** The models' reasoning, when they gave any. */
+  reasoning?: unknown;
+}
+
+export function proposalFromReading(r: ReadingResponse): Proposal {
+  return {
+    patch: r.patch,
+    baseRevision: r.baseRevision,
+    summary: r.summary,
+    source: 'llm',
+    confidence: r.confidence,
+    notes: r.notes,
+    warnings: r.warnings,
+    ...withTraces(r.reasoning),
+  };
+}
+
 const withTraces = (value: unknown) => {
   const reasoning = parseTraces(value);
   return reasoning ? { reasoning } : {};
