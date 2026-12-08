@@ -16,7 +16,7 @@ export interface RescaleResult {
   room: Room;
   /** Overall factor: the uniform scale, or √(sx·sy) for a two-axis fit. 1 when there are no measurements. */
   scale: number;
-  /** Factors applied along plan x and y; equal for a uniform scale. */
+  /** Factors applied along the room's own two axes (see `roomAxisAngle`); equal for a uniform scale. */
   scaleXY: [number, number];
   /**
    * Largest relative error between a measured length and the resulting
@@ -58,14 +58,36 @@ export function measuredInOneDirectionOnly(room: Room): boolean {
 }
 
 /**
- * Separate x and y factors that best fit the measured walls: least squares on
+ * The angle of the room's own axes: its longest wall's direction, folded into
+ * (−45°, 45°] so an upright room's axes are plain x and y. A room turned on the
+ * plan is then scaled along its own walls, keeping its right angles.
+ */
+function roomAxisAngle(room: Room): number {
+  let longest = 0;
+  let angle = 0;
+  room.polygon.forEach((_, i) => {
+    const [dx, dy] = wallVector(room, i);
+    const length = Math.hypot(dx, dy);
+    if (length > longest) [longest, angle] = [length, Math.atan2(dy, dx)];
+  });
+  const quarter = Math.PI / 2;
+  return angle - quarter * Math.round(angle / quarter);
+}
+
+const turn = ([x, y]: Point, angle: number): Point => {
+  const [c, s] = [Math.cos(angle), Math.sin(angle)];
+  return [x * c - y * s, x * s + y * c];
+};
+
+/**
+ * Separate factors along the room's axes that best fit the measured walls: least squares on
  * squared lengths, L² = sx²·dx² + sy²·dy², which is linear in sx² and sy².
  * Null when the walls can't pin both axes (all diagonal, or a non-positive fit).
  */
-function fitAxes(room: Room, measurements: NonNullable<Room['measurements']>): [number, number] | null {
+function fitAxes(room: Room, measurements: NonNullable<Room['measurements']>, angle: number): [number, number] | null {
   let [a11, a12, a22, b1, b2] = [0, 0, 0, 0, 0];
   for (const m of measurements) {
-    const [dx, dy] = wallVector(room, wallIndexOf(room, m.wallId));
+    const [dx, dy] = turn(wallVector(room, wallIndexOf(room, m.wallId)), -angle);
     const [p, q, l2] = [dx * dx, dy * dy, m.lengthMm * m.lengthMm];
     a11 += p * p;
     a12 += p * q;
@@ -103,10 +125,15 @@ export function rescaleRoomToMeasurements(room: Room): RescaleResult {
   });
 
   const uniform = factors.reduce((sum, f) => sum + f.factor, 0) / factors.length;
-  const [sx, sy] = (!measuredInOneDirectionOnly(room) && fitAxes(room, measurements)) || [uniform, uniform];
+  const angle = roomAxisAngle(room);
+  const [sx, sy] = (!measuredInOneDirectionOnly(room) && fitAxes(room, measurements, angle)) || [uniform, uniform];
 
   const [ox, oy] = room.polygon[0];
-  const polygon = room.polygon.map(([x, y]): Point => [ox + (x - ox) * sx, oy + (y - oy) * sy]);
+  const polygon = room.polygon.map(([x, y]): Point => {
+    const [u, v] = turn([x - ox, y - oy], -angle);
+    const [px, py] = turn([u * sx, v * sy], angle);
+    return [ox + px, oy + py];
+  });
   const scaled: Room = { ...room, polygon };
   const ratio = room.walls.map((_, i) => {
     const before = wallLengthMm(room, i);

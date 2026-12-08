@@ -83,6 +83,25 @@ describe('rescaleRoomToMeasurements', () => {
     expect(r.scale).toBeCloseTo(Math.sqrt(1.1 * 0.9));
   });
 
+  it('scales a turned room along its own walls, keeping its right angles', () => {
+    // A 3000 × 4000 rectangle turned 30°.
+    const [c, n] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const turn = ([x, y]: [number, number]): [number, number] => [x * c - y * n, x * n + y * c];
+    const room = rectRoom(3000, 4000, {
+      measurements: [
+        { wallId: 'w0', lengthMm: 3300, source: 'user' },
+        { wallId: 'w1', lengthMm: 3600, source: 'user' },
+      ],
+    });
+    const r = rescaleRoomToMeasurements({ ...room, polygon: room.polygon.map(turn) });
+    expect(wallLengthMm(r.room, 0)).toBeCloseTo(3300, 0);
+    expect(wallLengthMm(r.room, 1)).toBeCloseTo(3600, 0);
+    expect(wallLengthMm(r.room, 2)).toBeCloseTo(3300, 0);
+    const [a, b, d] = [r.room.polygon[0], r.room.polygon[1], r.room.polygon[2]];
+    const dot = (b[0] - a[0]) * (d[0] - b[0]) + (b[1] - a[1]) * (d[1] - b[1]);
+    expect(Math.abs(dot)).toBeLessThan(1);
+  });
+
   it('keeps a uniform scale when the measured walls face each other', () => {
     const r = rescaleRoomToMeasurements(
       rectRoom(3000, 4000, {
