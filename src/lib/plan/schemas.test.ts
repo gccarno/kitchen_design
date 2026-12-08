@@ -69,6 +69,13 @@ describe('ProjectSchema', () => {
     expect(() => ProjectSchema.parse({ ...minimal, photos: [photo] })).not.toThrow();
   });
 
+  it('accepts a photo tagged with one or two walls, and nothing else', () => {
+    const photo = { id: 'ph1', path: 'photos/ph1.jpg', width: 4000, height: 3000 };
+    expect(() => ProjectSchema.parse({ ...minimal, photos: [{ ...photo, walls: ['a', 'b'] }] })).not.toThrow();
+    expect(() => ProjectSchema.parse({ ...minimal, photos: [{ ...photo, walls: [] }] })).toThrow();
+    expect(() => ProjectSchema.parse({ ...minimal, photos: [{ ...photo, walls: ['a', 'b', 'c'] }] })).toThrow();
+  });
+
   it('rejects the removed tape_measure reference kind', () => {
     const photo = {
       id: 'ph1',
