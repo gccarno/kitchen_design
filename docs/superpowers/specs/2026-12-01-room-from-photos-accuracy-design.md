@@ -7,7 +7,7 @@ Status: approved by the user (2026-12-02); Phase 1 in progress. This document is
 
 - [x] Phase 1.0 — Scoring test covers items and the new inputs; baseline numbers recorded (3 of 4 variants; "two walls + description" still to run)
 - [x] Phase 1.1 — Room shell from the sketch + measured walls (no shape guessing) — sketch is the default; photo reading is a draft to correct; measured walls both ways set width and depth
-- [ ] Phase 1.2 — Photos tagged with the wall(s) they show
+- [x] Phase 1.2 — Photos tagged with the wall(s) they show — tap 1–2 walls (left first) per photo; coverage shown under the grid
 - [ ] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order
 - [ ] Phase 1.4 — Cross-check the readings and build one proposal
 - [ ] Phase 1.5 — Review UI: agreement per wall, uncertain items flagged
@@ -123,7 +123,7 @@ Extend the scoring test before changing the product, so every later step shows i
 - Schema: `Photo` gains an optional wall-id list (today it has `wallHint` as a compass direction and a
   free `label`); older photos without tags still work (the model is asked which walls it sees).
 - Guidance: aim for every wall seen in at least two photos (that's what makes cross-checking possible);
-  6–10 photos for a typical kitchen. Show which walls are covered once and which not at all.
+  6–8 photos for a typical kitchen (the app's limit is 8). Show which walls are covered once and which not at all.
 
 ### 1.3 Read each photo on its own
 
