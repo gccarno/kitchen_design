@@ -129,6 +129,14 @@ describe('readRoom', () => {
     expect(r.warnings).toContain("Wall 3 isn't in any photo, so nothing was placed on it.");
   });
 
+  it('leaves out an opening that would overlap another, and says so, instead of failing', async () => {
+    const twoWindows = [el('window', 1200, 500), el('window', 1200, 900)];
+    const p = project();
+    const r = await run(new StubProvider([answer(twoWindows), answer(twoWindows)]), p);
+    expect(commit(p, r).room.openings.filter((o) => o.kind === 'window')).toHaveLength(1);
+    expect(r.warnings.join(' ')).toMatch(/Couldn't add a window on wall 1: .*overlap/);
+  });
+
   it('does not change the project it was given', async () => {
     const p = project();
     const before = structuredClone(p);

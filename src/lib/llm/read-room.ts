@@ -6,8 +6,9 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Catalog } from '../catalog/loader';
-import { compileCommands } from '../plan/commands';
+import { CommandError, compileCommands, type Command } from '../plan/commands';
 import { applyResolution, crossCheck, settle, type CheckedWall, type ElementStatus } from '../plan/cross-check';
+import { planToJsonPatch } from '../plan/diff';
 import { wallElevations } from '../plan/elevation';
 import { fittedCommands, fitWall } from '../plan/fit-walls';
 import type { JsonPatchOp, Photo, Project } from '../plan/schemas';
@@ -41,6 +42,14 @@ export interface ReadRoomResult {
   notes: string;
   warnings: string[];
   report: ReadReportWall[];
+}
+
+/** "a window on wall 2", "sink-base-800 on wall 1". */
+function describeAddition(command: Command, catalog: Catalog): string {
+  const wall = 'wall' in command && command.wall ? ` on wall ${command.wall.slice(1)}` : '';
+  if (command.type === 'addOpening') return `a ${command.kind}${wall}`;
+  if (command.type === 'addItem') return `${catalog.byId.get(command.catalogId)?.name ?? command.catalogId}${wall}`;
+  return command.type;
 }
 
 const list = (xs: Array<string | number>) => (xs.length < 2 ? String(xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
@@ -86,7 +95,20 @@ export async function readRoom(input: {
 
   const fitted = walls.map((w, i) => fitWall(project, i, w, catalog));
   const commands = fittedCommands(project, fitted, catalog);
-  const { patch } = compileCommands(project, commands, catalog, input.makeId ?? randomUUID);
+  const makeId = input.makeId ?? randomUUID;
+  // Removals name items of the project as it is, so they go first and together; then each
+  // addition on its own, so one that can't be placed (e.g. two windows overlapping) is left out.
+  const removals = commands.filter((c) => c.type === 'removeItem');
+  let next = compileCommands(project, removals, catalog, makeId).project;
+  for (const command of commands.filter((c) => c.type !== 'removeItem')) {
+    try {
+      next = compileCommands(next, [command], catalog, makeId).project;
+    } catch (err) {
+      if (!(err instanceof CommandError)) throw err;
+      warnings.push(`Couldn't add ${describeAddition(command, catalog)}: ${err.message.replace(/^commands\[\d+\] \(\w+\): /, '')}.`);
+    }
+  }
+  const patch = planToJsonPatch(project, next);
 
   walls.forEach((w, i) => {
     if (w.photoIds.length === 0) warnings.push(`Wall ${i + 1} isn't in any photo, so nothing was placed on it.`);
