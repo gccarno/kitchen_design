@@ -10,7 +10,7 @@ vi.mock('@/lib/client/monitoring', () => monitoring);
 // No canvas in the test DOM: photos go up as they are unless a test says otherwise.
 const shrink = vi.hoisted(() => ({ shrinkPhoto: vi.fn(async (file: Blob) => file) }));
 vi.mock('@/lib/client/shrink-photo', () => shrink);
-import type { Photo } from '@/lib/plan/schemas';
+import type { Photo, Room } from '@/lib/plan/schemas';
 
 const PROJECT = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b';
 const photo = (id: string, extra: Partial<Photo> = {}): Photo => ({
@@ -330,6 +330,77 @@ describe('PhotoCapture', () => {
     render(<PhotoCapture projectId={PROJECT} initialPhotos={[withCustom]} />);
     openMarker();
     expect((screen.getByLabelText(/size \(mm\)/i) as HTMLInputElement).value).toBe('600');
+  });
+});
+
+describe('PhotoCapture walls', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { walls: string[] };
+      return jsonResponse({ photo: photo('a', body.walls.length ? { walls: body.walls } : {}) });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const room: Room = {
+    polygon: [
+      [0, 0],
+      [3000, 0],
+      [3000, 4000],
+      [0, 4000],
+    ],
+    walls: ['w1', 'w2', 'w3', 'w4'].map((id) => ({ id, thicknessMm: 100 })),
+    openings: [],
+  };
+  const tapWall = (n: number) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^wall ${n}(,|$)`, 'i') }));
+  const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+
+  it('tags a photo with the walls it shows, left one first, and can swap them', async () => {
+    render(<PhotoCapture projectId={PROJECT} initialPhotos={[photo('a')]} room={room} />);
+    openPhoto(0);
+    expect(screen.getByText(/which walls does this photo show/i)).toBeTruthy();
+    tapWall(2);
+    tapWall(1);
+    expect(screen.getByText('Left: Wall 2 · Right: Wall 1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
+    await waitFor(() => expect(sent()).toEqual([{ walls: ['w2'] }, { walls: ['w2', 'w1'] }, { walls: ['w1', 'w2'] }]));
+    expect(screen.getByText('Left: Wall 1 · Right: Wall 2')).toBeTruthy();
+  });
+
+  it('keeps at most two walls: a third tap replaces the older one', async () => {
+    render(<PhotoCapture projectId={PROJECT} initialPhotos={[photo('a')]} room={room} />);
+    openPhoto(0);
+    tapWall(1);
+    tapWall(2);
+    tapWall(3);
+    await waitFor(() => expect(sent().at(-1)).toEqual({ walls: ['w2', 'w3'] }));
+  });
+
+  it('shows which walls are covered by two photos, one, or none', () => {
+    render(<PhotoCapture projectId={PROJECT} initialPhotos={[photo('a', { walls: ['w1'] }), photo('b', { walls: ['w1', 'w2'] })]} room={room} />);
+    expect(screen.getByText(/two or more photos: Wall 1$/i)).toBeTruthy();
+    expect(screen.getByText(/in one photo: Wall 2$/i)).toBeTruthy();
+    expect(screen.getByText(/not in any photo yet: Wall 3, Wall 4$/i)).toBeTruthy();
+    expect(screen.getByText(/every wall in at least two photos/i)).toBeTruthy();
+    expect(screen.getByText('W1 · W2')).toBeTruthy();
+  });
+
+  it('ignores tags for walls the room no longer has', () => {
+    render(<PhotoCapture projectId={PROJECT} initialPhotos={[photo('a', { walls: ['gone'] })]} room={room} />);
+    expect(screen.queryByText(/two or more photos/i)).toBeNull();
+    expect(screen.getByText(/not in any photo yet: Wall 1, Wall 2, Wall 3, Wall 4$/i)).toBeTruthy();
+    expect(screen.queryByText(/^W\d/)).toBeNull();
+  });
+
+  it('has no wall picker or coverage without a room', () => {
+    render(<PhotoCapture projectId={PROJECT} initialPhotos={[photo('a')]} />);
+    openPhoto(0);
+    expect(screen.queryByText(/which walls does this photo show/i)).toBeNull();
+    expect(screen.queryByText(/not in any photo yet/i)).toBeNull();
   });
 });
 

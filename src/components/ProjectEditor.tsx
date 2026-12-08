@@ -474,7 +474,7 @@ export default function ProjectEditor({ initialProject, optionCount, groupId }: 
               <div hidden={roomSource !== 'photos'} className={`${roomSource === 'photos' ? 'flex' : 'hidden'} flex-col gap-6`}>
                 <section className="flex flex-col gap-3">
                   <h2 className="text-lg font-semibold">Photos</h2>
-                  <PhotoCapture projectId={project.id} initialPhotos={project.photos} onPhotosChange={setPhotos} />
+                  <PhotoCapture projectId={project.id} initialPhotos={project.photos} onPhotosChange={setPhotos} room={project.revision > 0 ? project.room : undefined} />
                 </section>
                 <section className="flex flex-col gap-3">
                   <h2 className="text-lg font-semibold">Draft the outline from photos</h2>

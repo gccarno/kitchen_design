@@ -5,9 +5,11 @@ import { reportPickerLost, reportUploadFailure, uploadStep } from '@/lib/client/
 import { useOnline } from '@/lib/client/online';
 import { shrinkPhoto } from '@/lib/client/shrink-photo';
 import { photoUrl } from '@/lib/plan/photo-url';
+import PlanThumbnail from './PlanThumbnail';
 import ReferenceMarker from './ReferenceMarker';
+import { toggleWall, wallCoverage } from '@/lib/plan/photo-walls';
 import type { ReferenceInput } from '@/lib/plan/reference-objects';
-import type { Photo, ReferenceObject } from '@/lib/plan/schemas';
+import type { Photo, ReferenceObject, Room } from '@/lib/plan/schemas';
 import { MAX_PHOTO_BYTES } from '@/app/api/upload/limits';
 import { MAX_PHOTO_LABEL, MAX_PHOTOS } from '@/lib/storage/limits';
 
@@ -18,6 +20,8 @@ interface PhotoCaptureProps {
   initialPhotos?: Photo[];
   /** Called with the full photo list after each upload or reference save. */
   onPhotosChange?: (photos: Photo[]) => void;
+  /** The room, when it has walls to tag: each photo can then say which one or two walls it shows. */
+  room?: Room;
 }
 
 // A failed upload keeps its file, so it can be tried again without picking the photo a second time.
@@ -63,7 +67,7 @@ function clearPending() {
  * Two inputs because mobile browsers ignore `multiple` when `capture` is set: "Take photo"
  * opens the camera, "Choose photos" opens the library.
  */
-export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosChange }: PhotoCaptureProps) {
+export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosChange, room }: PhotoCaptureProps) {
   const online = useOnline();
   const [photos, setPhotos] = useState<Photo[]>(initialPhotos);
   const [uploads, setUploads] = useState<UploadStatus[]>([]);
@@ -257,6 +261,25 @@ export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosCh
     savePhoto(photoId, () => fetch(photoUrl(projectId, photoId), { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ label }) }));
   }
 
+  /** Tag a photo with the walls it shows: shown at once, then saved. */
+  function saveWalls(photoId: string, walls: string[]) {
+    setPhotos((list) =>
+      list.map((p) => {
+        if (p.id !== photoId) return p;
+        const { walls: _old, ...rest } = p;
+        return walls.length > 0 ? { ...rest, walls } : rest;
+      })
+    );
+    savePhoto(photoId, () => fetch(photoUrl(projectId, photoId), { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ walls }) }));
+  }
+
+  /** "Wall 3" for a wall id, by its place in the room; null for a wall the room no longer has. */
+  const wallNumber = (wallId: string) => {
+    const i = room?.walls.findIndex((w) => w.id === wallId) ?? -1;
+    return i < 0 ? null : i + 1;
+  };
+  const knownWalls = (p: Photo) => (p.walls ?? []).filter((w) => wallNumber(w) !== null);
+
   /** Send one change to a photo's record; the answer is the photo as saved. */
   function savePhoto(photoId: string, send: () => Promise<Response>) {
     if (!online) return;
@@ -284,7 +307,7 @@ export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosCh
   return (
     <section className="flex flex-col gap-4">
       <p className="text-sm text-gray-600">
-        Take 3–6 photos. Stand in each corner and shoot the walls opposite; keep the floor line and whole doors and windows in the frame.
+        {room ? 'Take 6–8 photos, so every wall is in at least two.' : 'Take 3–6 photos.'} Stand in each corner and shoot the walls opposite; keep the floor line and whole doors and windows in the frame.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <label className={`rounded bg-black px-4 py-2 text-white ${canAdd ? 'cursor-pointer' : 'opacity-40'}`} title={online ? undefined : 'Offline'}>
@@ -365,11 +388,18 @@ export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosCh
                 {/* eslint-disable-next-line @next/next/no-img-element -- served by our API route, not a static asset */}
                 <img src={photoUrl(projectId, p.id, 'thumb')} alt="Room photo" loading="lazy" className="h-full w-full object-cover" />
                 {p.label && <span className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-1 text-left text-xs text-white">{p.label}</span>}
+                {knownWalls(p).length > 0 && (
+                  <span className="absolute left-0 top-0 rounded-br bg-blue-700/80 px-1 text-xs text-white">
+                    {knownWalls(p).map((w) => `W${wallNumber(w)}`).join(' · ')}
+                  </span>
+                )}
               </button>
             </li>
           ))}
         </ul>
       )}
+
+      {room && photos.length > 0 && <Coverage room={room} photos={photos} />}
 
       {opened && (
         <div className="flex flex-col gap-2 rounded border p-2">
@@ -386,6 +416,14 @@ export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosCh
             <img src={photoUrl(projectId, opened.id)} alt={`Photo ${openedIndex + 1}, full size`} className="block max-h-80 max-w-full self-start rounded" />
           )}
           <LabelField key={`label-${opened.id}`} saved={opened.label ?? ''} disabled={!online} onSave={(label) => saveLabel(opened.id, label)} />
+          {room && (
+            <WallPicker
+              room={room}
+              walls={knownWalls(opened)}
+              disabled={!online}
+              onChange={(walls) => saveWalls(opened.id, walls)}
+            />
+          )}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <button type="button" className="text-blue-700 underline" aria-expanded={marking.has(opened.id)} onClick={() => toggleMarking(opened.id)}>
               {marking.has(opened.id) ? 'Done marking' : opened.referenceObject ? 'Edit the marked object' : 'Mark a known-size object (optional)'}
@@ -438,6 +476,55 @@ export default function PhotoCapture({ projectId, initialPhotos = [], onPhotosCh
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
+
+/** Tap the one or two walls a photo shows on a small plan; with two, say which is on the left. */
+function WallPicker({ room, walls, disabled, onChange }: { room: Room; walls: string[]; disabled: boolean; onChange: (walls: string[]) => void }) {
+  const number = (id: string) => room.walls.findIndex((w) => w.id === id) + 1;
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <p>Which walls does this photo show? Tap one, or two for a corner — left one first.</p>
+      <PlanThumbnail
+        room={room}
+        label="Pick the walls this photo shows"
+        className="max-h-48 w-full max-w-xs border bg-white"
+        onPickWall={disabled ? undefined : (id) => onChange(toggleWall(walls, id))}
+        selectedWallIds={walls}
+      />
+      {walls.length === 2 && (
+        <p className="flex flex-wrap items-center gap-2">
+          <span>{`Left: Wall ${number(walls[0])} · Right: Wall ${number(walls[1])}`}</span>
+          <button type="button" className="rounded border px-2 py-0.5 disabled:opacity-40" disabled={disabled} onClick={() => onChange([walls[1], walls[0]])}>
+            Swap
+          </button>
+        </p>
+      )}
+      {walls.length === 1 && <p>{`Wall ${number(walls[0])}`}</p>}
+    </div>
+  );
+}
+
+/** Which walls are in two or more photos, one, or none: cross-checking needs every wall in two. */
+function Coverage({ room, photos }: { room: Room; photos: Photo[] }) {
+  const coverage = wallCoverage(room, photos);
+  const names = (keep: (n: number) => boolean) =>
+    coverage
+      .filter((c) => keep(c.photos))
+      .map((c) => `Wall ${c.index + 1}`)
+      .join(', ');
+  const groups: Array<[string, string]> = [
+    ['In two or more photos', names((n) => n >= 2)],
+    ['In one photo', names((n) => n === 1)],
+    ['Not in any photo yet', names((n) => n === 0)],
+  ];
+  return (
+    <div className="flex flex-col gap-0.5 text-sm text-gray-600">
+      {groups.filter(([, list]) => list).map(([title, list]) => (
+        <p key={title}>{`${title}: ${list}`}</p>
+      ))}
+      <p>Aim for every wall in at least two photos — 6–8 photos for most kitchens. Tap a photo to say which walls it shows.</p>
+    </div>
+  );
+}
 
 /** The user's words for what a photo shows. Saved when the field is left (or on Enter), if it changed. */
 function LabelField({ saved, disabled, onSave }: { saved: string; disabled: boolean; onSave: (label: string) => void }) {
