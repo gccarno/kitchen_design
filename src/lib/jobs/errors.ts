@@ -1,4 +1,4 @@
-import { ExtractionError, LLMNotConfiguredError, LLMRateLimitError, LLMRequestError, RefinementError } from '../llm';
+import { ExtractionError, LLMNotConfiguredError, LLMRateLimitError, LLMRequestError, ReadRoomError, RefinementError } from '../llm';
 import type { LLMCallEvent } from '../llm/log';
 import type { JobError, JobKind } from './types';
 
@@ -33,7 +33,7 @@ const HAND_HINT: Record<JobKind, string> = {
  * answer with (same statuses, same messages), so the client shows what it did before.
  */
 export function toJobError(err: unknown, kind: JobKind = 'extract'): JobError {
-  if (err instanceof ExtractionError || err instanceof RefinementError) {
+  if (err instanceof ExtractionError || err instanceof RefinementError || err instanceof ReadRoomError) {
     return { status: 502, error: err.message, issues: err.issues };
   }
   // The provider's raw 429 body means nothing to the user; say what happened and when to try again.

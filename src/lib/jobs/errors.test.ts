@@ -1,11 +1,19 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ExtractionError, LLMNotConfiguredError, LLMRateLimitError, LLMRequestError, RefinementError } from '../llm';
+import { ExtractionError, LLMNotConfiguredError, LLMRateLimitError, LLMRequestError, ReadRoomError, RefinementError } from '../llm';
 import { DETAIL_SHOWN_MAX, providerDetail, toJobError } from './errors';
 import type { LLMCallEvent } from '../llm/log';
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('toJobError', () => {
+  it('maps ReadRoomError to 502 with issues', () => {
+    expect(toJobError(new ReadRoomError(['None of the photos could be read.']), 'extract')).toEqual({
+      status: 502,
+      error: 'None of the photos could be read.',
+      issues: ['None of the photos could be read.'],
+    });
+  });
+
   it('maps ExtractionError and RefinementError to 502 with issues', () => {
     const e = new ExtractionError(['bad wall']);
     expect(toJobError(e, 'extract')).toEqual({ status: 502, error: e.message, issues: ['bad wall'] });

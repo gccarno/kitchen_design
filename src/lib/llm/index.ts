@@ -7,5 +7,6 @@ export type { ReasoningTrace } from './reasoning';
 export { OpenAICompatibleProvider, LLMResponseError, LLMRequestError, LLMRateLimitError, LLMNotConfiguredError, providerFromEnv } from './openai-compatible';
 export { extractRoom, ExtractionError, type ExtractRoomResult, type MeasurementInput } from './extract';
 export { refinePlan, RefinementError, type RefineResult } from './refine';
-export { readPhotoWalls, PhotoReadError, type PhotoReading, type WallReading, type ReadElement } from './read-photo';
+export { readPhotoWalls, resolveWall, PhotoReadError, type PhotoReading, type WallReading, type ReadElement } from './read-photo';
+export { readRoom, ReadRoomError, MAX_RESOLVE_CALLS, type ReadRoomResult, type ReadReportWall } from './read-room';
 export { refineCloset, type ClosetRefineResult } from './closet';
