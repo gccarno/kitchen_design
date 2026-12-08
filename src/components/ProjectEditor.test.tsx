@@ -594,6 +594,19 @@ describe('ProjectEditor steps and units', () => {
     sessionStorage.clear();
   });
 
+  it('offers reading the photos once the room is set', () => {
+    const set = render(<ProjectEditor initialProject={{ ...project, revision: 2 }} />);
+    openStep('Room');
+    choosePhotos();
+    expect(screen.getByRole('heading', { name: /find doors, windows and units/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /read the photos/i })).not.toBeNull();
+    set.unmount();
+    render(<ProjectEditor initialProject={project} />);
+    choosePhotos();
+    expect(screen.queryByRole('heading', { name: /find doors, windows and units/i })).toBeNull();
+    sessionStorage.clear();
+  });
+
   it('only offers to correct the room once there is one to correct', () => {
     render(<ProjectEditor initialProject={project} />);
     choosePhotos();

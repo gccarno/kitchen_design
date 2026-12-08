@@ -13,6 +13,7 @@ import DiffPreview from './DiffPreview';
 import EstimatePanel from './EstimatePanel';
 import ExportLink from './ExportLink';
 import ExtractPanel from './ExtractPanel';
+import ReadPhotosPanel from './ReadPhotosPanel';
 import PhotoCapture from './PhotoCapture';
 import FloorPlanCanvas, { type PlanChange } from './FloorPlanCanvas';
 import HistoryControls from './HistoryControls';
@@ -476,6 +477,12 @@ export default function ProjectEditor({ initialProject, optionCount, groupId }: 
                   <h2 className="text-lg font-semibold">Photos</h2>
                   <PhotoCapture projectId={project.id} initialPhotos={project.photos} onPhotosChange={setPhotos} room={project.revision > 0 ? project.room : undefined} />
                 </section>
+                {project.revision > 0 && (
+                  <section className="flex flex-col gap-3">
+                    <h2 className="text-lg font-semibold">Find doors, windows and units</h2>
+                    <ReadPhotosPanel projectId={project.id} photos={project.photos} room={project.room} onProposal={propose} />
+                  </section>
+                )}
                 <section className="flex flex-col gap-3">
                   <h2 className="text-lg font-semibold">Draft the outline from photos</h2>
                   <ExtractPanel
