@@ -10,8 +10,8 @@ import { planToJsonPatch } from '../plan/diff';
 import { measuredInOneDirectionOnly, rescaleRoomToMeasurements, SCALE_DISAGREEMENT_WARN } from '../plan/scale';
 import type { JsonPatchOp, Photo, Project, Room } from '../plan/schemas';
 import { validatePlan } from '../plan/validate';
+import { askVisionWithOneRetry } from './ask';
 import { prepareVisionImage } from './images';
-import { LLMResponseError } from './openai-compatible';
 import { buildExtractRoomPrompt, type ExtractPromptPhoto } from './prompts';
 import type { ImageAttachment, LLMProvider } from './provider';
 import { ExtractedRoomSchema, refineExtractedRoom, type ExtractedRoom } from './schemas';
@@ -52,8 +52,6 @@ export class ExtractionError extends Error {
   }
 }
 
-const MAX_ATTEMPTS = 2;
-
 export async function extractRoom(input: ExtractRoomInput): Promise<ExtractRoomResult> {
   const { project, provider, measurements } = input;
   if (project.photos.length === 0) throw new Error('project has no photos to extract from');
@@ -78,7 +76,11 @@ export async function extractRoom(input: ExtractRoomInput): Promise<ExtractRoomR
   }
 
   const prompt = buildExtractRoomPrompt({ photos: promptPhotos, measurements, hint: input.hint });
-  const extracted = await askWithOneRetry(provider, prompt, images, measurements.length);
+  const asked = await askVisionWithOneRetry(provider, prompt, images, ExtractedRoomSchema, (answer) =>
+    refineExtractedRoom(answer, { measurementCount: measurements.length })
+  );
+  if (!asked.ok) throw new ExtractionError(asked.issues);
+  const extracted = asked.value;
 
   const candidate = toRoom(extracted, measurements);
   const { room, scale, residual } = rescaleRoomToMeasurements(candidate);
@@ -111,31 +113,6 @@ export async function extractRoom(input: ExtractRoomInput): Promise<ExtractRoomR
   };
 }
 
-async function askWithOneRetry(
-  provider: LLMProvider,
-  prompt: { system: string; user: string },
-  images: ImageAttachment[],
-  measurementCount: number
-): Promise<ExtractedRoom> {
-  let issues: string[] = [];
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const user =
-      issues.length === 0
-        ? prompt.user
-        : `${prompt.user}\n\nYour previous answer was rejected:\n${issues.map((i) => `- ${i}`).join('\n')}\nReturn a corrected JSON object.`;
-    try {
-      const answer = await provider.chatWithVision({ system: prompt.system, user, images, schema: ExtractedRoomSchema });
-      const refined = refineExtractedRoom(answer, { measurementCount });
-      if (refined.ok) return refined.value;
-      issues = refined.issues;
-    } catch (err) {
-      // Only a malformed answer is worth retrying; transport/HTTP errors propagate.
-      if (!(err instanceof LLMResponseError)) throw err;
-      issues = [err.message];
-    }
-  }
-  throw new ExtractionError(issues);
-}
 
 /** Give walls and openings stable ids and attach measurements to their walls. */
 function toRoom(ex: ExtractedRoom, measurements: MeasurementInput[]): Room {
