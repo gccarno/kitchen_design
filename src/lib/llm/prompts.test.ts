@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ExtractedRoomSchema, refineExtractedRoom, OpeningKindSchema } from './schemas';
-import { buildExtractRoomPrompt } from './prompts';
+import { buildExtractRoomPrompt, buildReadPhotoPrompt, READ_PROMPT_VERSION } from './prompts';
 
 describe('refineExtractedRoom', () => {
   const baseValid = ExtractedRoomSchema.parse({
@@ -216,5 +216,30 @@ describe('buildExtractRoomPrompt', () => {
     const p = buildExtractRoomPrompt({ photos: [photo(0)], measurements: [] });
     expect(p.system).toMatch(/json/i);
     expect(p.system).toMatch(/polygonMm/);
+  });
+});
+
+describe('buildReadPhotoPrompt', () => {
+  const walls = [
+    { number: 2, lengthMm: 3400, position: 'left' as const, leftNeighbour: 1, rightNeighbour: 3 },
+    { number: 3, lengthMm: 3200, position: 'right' as const, leftNeighbour: 2, rightNeighbour: 4 },
+  ];
+
+  it('names each wall with its length, side of the photo and neighbours', () => {
+    const { system, user } = buildReadPhotoPrompt({ walls, tagged: true });
+    expect(system).toContain(`v${READ_PROMPT_VERSION}`);
+    expect(user).toMatch(/Wall 2.*3400 mm.*left/);
+    expect(user).toMatch(/Wall 3.*3200 mm.*right/);
+    expect(user).toMatch(/Wall 1/);
+    expect(user).not.toMatch(/which one or two/i);
+  });
+
+  it('asks which walls an untagged photo shows', () => {
+    const { user } = buildReadPhotoPrompt({ walls: walls.map((w) => ({ ...w, position: 'unknown' as const })), tagged: false });
+    expect(user).toMatch(/which one or two/i);
+  });
+
+  it('passes the user hint along', () => {
+    expect(buildReadPhotoPrompt({ walls, tagged: true, hint: 'galley kitchen' }).user).toContain('galley kitchen');
   });
 });

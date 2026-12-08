@@ -105,3 +105,80 @@ export const RefinementSchema = z.object({
   reply: z.string().default(''),
 });
 export type Refinement = z.infer<typeof RefinementSchema>;
+
+// --- Reading one photo: what is along each wall it shows (room-from-photos step 1.3) ---
+
+/**
+ * What a photo reading may name. Plain base cabinets between appliances are one
+ * `cabinets` stretch (corner units included): counting cabinet boxes from a photo
+ * is guesswork, and 1.4 fills a stretch with standard widths.
+ */
+export const READ_KINDS = ['door', 'window', 'sink', 'dishwasher', 'range', 'fridge', 'tall', 'cabinets'] as const;
+export type ReadKind = (typeof READ_KINDS)[number];
+
+const ReadElementSchema = z.object({
+  kind: z.enum(READ_KINDS),
+  widthMm: z.number().positive(),
+  /** Left edge, mm from the wall's left end as seen in the photo; null when that corner isn't in view. */
+  fromLeftMm: z.number().nullable(),
+  confidence: z.number().min(0).max(1),
+});
+
+export const PhotoReadingSchema = z.object({
+  confidence: z.number().min(0).max(1),
+  walls: z.array(
+    z.object({
+      /** The wall number as given in the prompt. */
+      wall: z.number().int().positive(),
+      leftEndVisible: z.boolean(),
+      rightEndVisible: z.boolean(),
+      elements: z.array(ReadElementSchema),
+    })
+  ),
+  notes: z.string(),
+});
+export type PhotoReadingAnswer = z.infer<typeof PhotoReadingSchema>;
+
+/** Above this share of the wall's length, a single element can't be right. */
+const WIDTH_SLACK = 1.1;
+
+/**
+ * Checks a photo reading against the walls offered. With tags, every offered
+ * wall must be answered exactly once; without, the model picks one or two.
+ * Each issue is worded for the model, so it can correct itself. On success,
+ * elements are sorted by position when every position on that wall is known.
+ */
+export function checkPhotoReading(
+  answer: PhotoReadingAnswer,
+  offered: ReadonlyArray<{ number: number; lengthMm: number }>,
+  tagged: boolean
+): CheckResult<PhotoReadingAnswer> {
+  const issues: string[] = [];
+  const lengths = new Map(offered.map((w) => [w.number, w.lengthMm]));
+  const seen = new Map<number, number>();
+  for (const w of answer.walls) seen.set(w.wall, (seen.get(w.wall) ?? 0) + 1);
+  for (const [n, count] of seen) {
+    if (!lengths.has(n)) issues.push(`wall ${n} was not one of the walls given (${offered.map((w) => w.number).join(', ')})`);
+    if (count > 1) issues.push(`wall ${n} is listed more than once; give each wall once`);
+  }
+  if (tagged) {
+    for (const w of offered) if (!seen.has(w.number)) issues.push(`wall ${w.number} is missing; the photo shows it, so list it (with an empty elements list if nothing is against it)`);
+  } else if (seen.size < 1 || seen.size > 2) {
+    issues.push(`say which one or two walls the photo shows; you listed ${seen.size}`);
+  }
+  for (const w of answer.walls) {
+    const length = lengths.get(w.wall);
+    if (length === undefined) continue;
+    w.elements.forEach((e, i) => {
+      if (e.widthMm > length * WIDTH_SLACK) issues.push(`wall ${w.wall} element ${i + 1} (${e.kind}) is ${Math.round(e.widthMm)} mm, wider than the ${Math.round(length)} mm wall`);
+      if (e.fromLeftMm !== null && (e.fromLeftMm < 0 || e.fromLeftMm > length)) {
+        issues.push(`wall ${w.wall} element ${i + 1} (${e.kind}) has fromLeftMm ${Math.round(e.fromLeftMm)}, outside 0..${Math.round(length)}; use null if the left corner isn't in view`);
+      }
+    });
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  const walls = answer.walls.map((w) =>
+    w.elements.every((e) => e.fromLeftMm !== null) ? { ...w, elements: [...w.elements].sort((a, b) => a.fromLeftMm! - b.fromLeftMm!) } : w
+  );
+  return { ok: true, value: { ...answer, walls } };
+}

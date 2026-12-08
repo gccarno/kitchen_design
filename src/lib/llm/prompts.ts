@@ -179,3 +179,60 @@ export function buildRefinePrompt(input: RefinePromptInput): { system: string; u
 
   return { system, user };
 }
+
+// --- Reading one photo (room-from-photos step 1.3) ---
+
+export const READ_PROMPT_VERSION = '1.0.0';
+
+export interface ReadPromptWall {
+  /** 1-based, the room's wall order. */
+  number: number;
+  lengthMm: number;
+  /** Where the wall is in the photo: the user tagged it, or 'unknown' for an untagged photo. */
+  position: 'left' | 'right' | 'only' | 'unknown';
+  leftNeighbour: number;
+  rightNeighbour: number;
+}
+
+/**
+ * Ask for what stands along each wall a photo shows, in order. The room's
+ * outline and sizes are already known, so the model only says *what* is where.
+ */
+export function buildReadPhotoPrompt(input: { walls: ReadPromptWall[]; tagged: boolean; hint?: string }): { system: string; user: string } {
+  const system = [
+    `You read kitchen photos for a kitchen design app. (read prompt v${READ_PROMPT_VERSION})`,
+    '',
+    'The room has already been measured. You are given one photo and the walls it shows. For each wall, list what stands against it, in order from its LEFT end to its RIGHT end, as you see it standing in the room facing that wall (the photo\'s left is the wall\'s left).',
+    '',
+    'Kinds:',
+    '- "door", "window": openings in the wall.',
+    '- "sink", "dishwasher", "range" (cooker, hob, stove or oven under a counter), "fridge": each one on its own.',
+    '- "tall": a tall cupboard or oven housing reaching above the counter.',
+    '- "cabinets": a stretch of plain base cabinets or counter between other things, as ONE element with its total width. Corner units count as cabinets.',
+    'Leave out islands, tables, chairs, wall cupboards and things hanging above the counter.',
+    '',
+    'Sizes and places:',
+    '- widthMm: your best estimate. Standard widths help: cabinets come in 300, 400, 450, 600, 800, 900 mm; dishwashers 450 or 600; ranges 600, 760 or 900; fridges 600 to 910; doors about 800 to 900.',
+    '- fromLeftMm: the element\'s left edge, measured from the wall\'s left corner, only when that corner is in the photo. Otherwise null.',
+    '- leftEndVisible / rightEndVisible: whether each end of the wall is in the photo.',
+    '- Only list what you can see. Do not guess what is outside the photo. Put doubts in confidence (0..1, per element and overall) and notes.',
+    '',
+    'Return this exact JSON shape and nothing else:',
+    '{',
+    '  "confidence": <0..1>,',
+    '  "walls": [{"wall": <number>, "leftEndVisible": true|false, "rightEndVisible": true|false,',
+    '             "elements": [{"kind": "...", "widthMm": <mm>, "fromLeftMm": <mm or null>, "confidence": <0..1>}, ...]}, ...],',
+    '  "notes": "<short>"',
+    '}',
+  ].join('\n');
+
+  const describe = (w: ReadPromptWall) => {
+    const where = w.position === 'left' ? 'on the left of the photo' : w.position === 'right' ? 'on the right of the photo' : w.position === 'only' ? 'filling the photo' : '';
+    return `- Wall ${w.number}: ${Math.round(w.lengthMm)} mm long${where ? `, ${where}` : ''}; Wall ${w.leftNeighbour} meets its left end and Wall ${w.rightNeighbour} its right end.`;
+  };
+  const lines = input.tagged
+    ? ['This photo shows these walls:', ...input.walls.map(describe), '', 'List every one of them.']
+    : ['The room\'s walls:', ...input.walls.map(describe), '', 'Say which one or two of these walls the photo shows, and list only those.'];
+  if (input.hint) lines.push('', `What the user says about the room: ${input.hint}`);
+  return { system, user: lines.join('\n') };
+}
