@@ -8,7 +8,7 @@ Status: approved by the user (2026-12-02); Phase 1 in progress. This document is
 - [x] Phase 1.0 — Scoring test covers items and the new inputs; baseline numbers recorded (3 of 4 variants; "two walls + description" still to run)
 - [x] Phase 1.1 — Room shell from the sketch + measured walls (no shape guessing) — sketch is the default; photo reading is a draft to correct; measured walls both ways set width and depth
 - [x] Phase 1.2 — Photos tagged with the wall(s) they show — tap 1–2 walls (left first) per photo; coverage shown under the grid
-- [ ] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order
+- [x] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order — reader + checks + scoring; the job wiring moved to 1.4 (its result is the proposal)
 - [ ] Phase 1.4 — Cross-check the readings and build one proposal
 - [ ] Phase 1.5 — Review UI: agreement per wall, uncertain items flagged
 - [ ] Phase 1 check on the user's own kitchen (only with the user's go-ahead)
@@ -264,3 +264,30 @@ What this says:
   readings of 1.3–1.4.
 - Supports the 1.1 direction (outline + sizes from the user) plus a description, and keeps the Phase 1
   targets as written.
+
+### 2026-12-08 — 1.3 per-photo readings (nemotron-3.5-super-vl:free; true room given; walls tagged from the camera)
+
+`npm run eval:extract -- --read-photos`: 23 photos, one request each, 37–196 s each; 0 failed (no answer
+rejected twice). "In order" = the right kind on the right wall in the right order; "placed" = also within
+300 mm. Plain and corner cabinets count as one `cabinets` stretch on both sides.
+
+| Kitchen | Photos | Openings in order (placed) | Items in order (placed) | Extra items |
+|---|---|---|---|---|
+| U-shaped | 4 | 4/4 (3) | 8/15 (2) | 5 |
+| Cut-off corner | 5 | 3/4 (1) | 3/13 (1) | 4 |
+| Galley | 4 | 3/4 (1) | 4/9 (1) | 4 |
+| One-wall | 4 | 3/3 (0) | 2/9 (1) | 4 |
+| Chimney breast | 6 | 3/3 (1) | 8/27 (2) | 7 |
+| **All** | 23 | **16/18 (6)**, mean 500 mm off | **25/73 (7)**, mean 845 mm off | 24 |
+
+What this says, for 1.4:
+- **Doors and windows are recognised and put on the right wall** (16 of 18) — but their position along
+  the wall is poor (mean 0.5 m off). Positions need cross-checking between photos and snapping, not trust.
+- **The model never named a sink, range or fridge** on these renders: fridges came back as `tall`, the rest
+  as `cabinets`. Partly the renders' fault — a sink or range is drawn as a plain box (`room-photo.ts`), so
+  this undersells real photos — but 1.4 should treat `fridge`/`tall` as compatible, and the real-kitchen
+  check is the honest test for appliance recognition.
+- **Stretches of cabinets are the strongest signal**, and the commonest error is a stretch split or merged
+  differently from the truth (24 extras). Alignment in 1.4 should merge adjacent `cabinets` before comparing.
+- Positions are only given when a corner is in view; corner shots (two walls) give them more often.
+
