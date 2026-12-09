@@ -5,6 +5,7 @@ import { readRoom, ReadRoomError } from './read-room';
 import type { LLMProvider, VisionRequest } from './provider';
 import { loadCatalog } from '../catalog/loader';
 import { commitRevision } from '../plan/diff';
+import { addOpening } from '../plan/openings';
 import { ProjectSchema, type Photo, type Project } from '../plan/schemas';
 
 /** Replays queued outcomes and records every vision request. */
@@ -135,6 +136,44 @@ describe('readRoom', () => {
     const r = await run(new StubProvider([answer(twoWindows), answer(twoWindows)]), p);
     expect(commit(p, r).room.openings.filter((o) => o.kind === 'window')).toHaveLength(1);
     expect(r.warnings.join(' ')).toMatch(/Couldn't add a window on wall 1: .*overlap/);
+  });
+
+  it('links each reported element to what it added', async () => {
+    const p = project();
+    const r = await run(new StubProvider([answer([DOOR, SINK]), answer([DOOR, SINK])]), p);
+    const next = commit(p, r);
+    const [door, sink] = r.report[0].elements;
+    expect(door).toMatchObject({ outcome: 'added', placed: 'seen', ids: [next.room.openings[0].id] });
+    expect(sink).toMatchObject({ outcome: 'added', placed: 'guessed', ids: [next.items[0].id] });
+  });
+
+  it('a stretch of cabinets reports every unit it became', async () => {
+    const p = project();
+    const stretch = [el('cabinets', 1200)];
+    const r = await run(new StubProvider([answer(stretch), answer(stretch)]), p);
+    const ids = r.report[0].elements[0].ids;
+    expect(ids).toHaveLength(2);
+    const itemIds = commit(p, r).items.map((it) => it.id);
+    expect(ids.every((id) => itemIds.includes(id))).toBe(true);
+  });
+
+  it('an opening the room already has is reported as already there', async () => {
+    const base = project();
+    const p = { ...base, room: addOpening(base.room, 0, 1500, 'door', 'd1') };
+    const r = await run(new StubProvider([answer([DOOR]), answer([DOOR])]), p);
+    expect(r.report[0].elements[0]).toMatchObject({ kind: 'door', outcome: 'already', ids: ['d1'], placed: 'seen' });
+  });
+
+  it('an element that could not be placed is reported left out', async () => {
+    const twoWindows = [el('window', 1200, 500), el('window', 1200, 900)];
+    const overlap = await run(new StubProvider([answer(twoWindows), answer(twoWindows)]));
+    expect(overlap.report[0].elements.map((e) => [e.outcome, e.ids.length])).toEqual([
+      ['added', 1],
+      ['left-out', 0],
+    ]);
+    const sinks = [SINK, SINK, SINK, SINK, SINK];
+    const tooMany = await run(new StubProvider([answer(sinks), answer(sinks)]));
+    expect(tooMany.report[0].elements.some((e) => e.outcome === 'left-out' && e.ids.length === 0)).toBe(true);
   });
 
   it('does not change the project it was given', async () => {

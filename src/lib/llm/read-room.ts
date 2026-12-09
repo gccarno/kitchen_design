@@ -7,14 +7,14 @@
 import { randomUUID } from 'node:crypto';
 import type { Catalog } from '../catalog/loader';
 import { CommandError, compileCommands, type Command } from '../plan/commands';
-import { applyResolution, crossCheck, settle, type CheckedWall, type ElementStatus } from '../plan/cross-check';
+import { applyResolution, crossCheck, settle, type CheckedWall } from '../plan/cross-check';
 import { planToJsonPatch } from '../plan/diff';
 import { wallElevations } from '../plan/elevation';
-import { fittedCommands, fitWall } from '../plan/fit-walls';
+import { fittedAdditions, fitWall } from '../plan/fit-walls';
+import type { ReviewWall } from '../plan/photo-review';
 import type { JsonPatchOp, Photo, Project } from '../plan/schemas';
 import type { LLMProvider } from './provider';
 import { PhotoReadError, readPhotoWalls, resolveWall, type PhotoReading } from './read-photo';
-import type { ReadKind } from './schemas';
 
 /** Follow-up requests one job makes at most, for the walls with the most disagreements. */
 export const MAX_RESOLVE_CALLS = 4;
@@ -28,12 +28,6 @@ export class ReadRoomError extends Error {
   }
 }
 
-export interface ReadReportWall {
-  wallId: string;
-  photoIds: string[];
-  elements: Array<{ kind: ReadKind; status: Exclude<ElementStatus, 'conflict'>; photoIds: string[] }>;
-}
-
 export interface ReadRoomResult {
   patch: JsonPatchOp[];
   baseRevision: number;
@@ -41,7 +35,8 @@ export interface ReadRoomResult {
   confidence: number;
   notes: string;
   warnings: string[];
-  report: ReadReportWall[];
+  /** Per wall, what each read element became in the proposal (shown in the review). */
+  report: ReviewWall[];
 }
 
 /** "a window on wall 2", "sink-base-800 on wall 1". */
@@ -51,6 +46,9 @@ function describeAddition(command: Command, catalog: Catalog): string {
   if (command.type === 'addItem') return `${catalog.byId.get(command.catalogId)?.name ?? command.catalogId}${wall}`;
   return command.type;
 }
+
+/** Every item and opening id in a plan. */
+const planIds = (p: Project) => new Set([...p.items.map((it) => it.id), ...p.room.openings.map((o) => o.id)]);
 
 const list = (xs: Array<string | number>) => (xs.length < 2 ? String(xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
@@ -94,15 +92,19 @@ export async function readRoom(input: {
   walls = walls.map(settle);
 
   const fitted = walls.map((w, i) => fitWall(project, i, w, catalog));
-  const commands = fittedCommands(project, fitted, catalog);
+  const { removals, additions } = fittedAdditions(project, fitted, catalog);
   const makeId = input.makeId ?? randomUUID;
   // Removals name items of the project as it is, so they go first and together; then each
   // addition on its own, so one that can't be placed (e.g. two windows overlapping) is left out.
-  const removals = commands.filter((c) => c.type === 'removeItem');
   let next = compileCommands(project, removals, catalog, makeId).project;
-  for (const command of commands.filter((c) => c.type !== 'removeItem')) {
+  /** The plan ids each read element became, keyed by `wallIndex:elementIndex`. */
+  const added = new Map<string, string[]>();
+  for (const { command, wallIndex, element } of additions) {
     try {
+      const before = planIds(next);
       next = compileCommands(next, [command], catalog, makeId).project;
+      const key = `${wallIndex}:${element.source}`;
+      added.set(key, [...(added.get(key) ?? []), ...[...planIds(next)].filter((id) => !before.has(id))]);
     } catch (err) {
       if (!(err instanceof CommandError)) throw err;
       warnings.push(`Couldn't add ${describeAddition(command, catalog)}: ${err.message.replace(/^commands\[\d+\] \(\w+\): /, '')}.`);
@@ -135,14 +137,21 @@ export async function readRoom(input: {
       .join(' · ')
       .slice(0, NOTES_MAX),
     warnings,
-    report: walls.map((w) => ({
+    report: walls.map((w, i) => ({
       wallId: w.wallId,
       photoIds: w.photoIds,
-      elements: w.elements.map((e) => ({
-        kind: e.kind,
-        status: e.status === 'conflict' ? 'uncertain' : e.status,
-        photoIds: [...new Set(e.sightings.map((s) => s.photoId).filter((id) => id !== 'resolution'))],
-      })),
+      elements: w.elements.map((e, k) => {
+        const existingId = fitted[i].elements.find((f) => f.source === k && f.existingId)?.existingId;
+        const ids = existingId ? [existingId] : (added.get(`${i}:${k}`) ?? []);
+        return {
+          kind: e.kind,
+          status: e.status === 'conflict' ? 'uncertain' : e.status,
+          photoIds: [...new Set(e.sightings.map((s) => s.photoId).filter((id) => id !== 'resolution'))],
+          ids,
+          placed: existingId || e.sightings.some((s) => s.centreMm !== null) ? 'seen' : 'guessed',
+          outcome: existingId ? 'already' : ids.length ? 'added' : 'left-out',
+        };
+      }),
     })),
   };
 }
