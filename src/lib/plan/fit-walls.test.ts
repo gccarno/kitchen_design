@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { catalogFor, fillStretch, fitWall, fittedCommands } from './fit-walls';
+import { catalogFor, fillStretch, fitWall, fittedAdditions, fittedCommands } from './fit-walls';
 import type { CheckedElement, CheckedWall, ElementStatus } from './cross-check';
 import type { ReadKind } from '../llm/schemas';
 import { loadCatalog } from '../catalog/loader';
@@ -117,10 +117,34 @@ describe('fitWall', () => {
     const withDoor = { ...p, room: addOpening(p.room, 0, 2000, 'door', 'd1') };
     const fit = fitWall(withDoor, 0, checked([['cabinets', 1200, null], ['door', 900, null], ['cabinets', 1200, null]]), catalog);
     const door = fit.elements.find((e) => e.kind === 'door')!;
-    expect(door).toMatchObject({ existing: true, xMm: 1600, widthMm: 800 });
+    expect(door).toMatchObject({ existingId: 'd1', xMm: 1600, widthMm: 800 });
     const cabinets = fit.elements.filter((e) => e.kind === 'cabinets');
     expect(cabinets.every((c) => c.xMm + c.widthMm <= 1600 || c.xMm >= 2400)).toBe(true);
     expect(fittedCommands(withDoor, [fit], catalog).some((c) => c.type === 'addOpening')).toBe(false);
+  });
+
+  it('remembers which read element each piece came from', () => {
+    const fit = fitWall(project(4000), 0, checked([['door', 900, 1000], ['cabinets', 1200, null], ['sink', 800, null]]), catalog);
+    expect(fit.elements.map((e) => [e.kind, e.source])).toEqual([
+      ['door', 0],
+      ['cabinets', 1],
+      ['cabinets', 1],
+      ['sink', 2],
+    ]);
+  });
+});
+
+describe('fittedAdditions', () => {
+  it('pairs each new opening and unit with the element it came from, and skips a matched opening', () => {
+    const p = project(4000);
+    const withDoor = { ...p, room: addOpening(p.room, 0, 2000, 'door', 'd1') };
+    const fit = fitWall(withDoor, 0, checked([['window', 1000, 500], ['door', 900, null], ['sink', 800, null]]), catalog);
+    const { removals, additions } = fittedAdditions(withDoor, [fit], catalog);
+    expect(removals).toEqual([]);
+    expect(additions.map((a) => [a.command.type, a.element.kind, a.element.source, a.wallIndex])).toEqual([
+      ['addOpening', 'window', 0, 0],
+      ['addItem', 'sink', 2, 0],
+    ]);
   });
 });
 

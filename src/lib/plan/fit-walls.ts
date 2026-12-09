@@ -27,8 +27,10 @@ export interface FittedElement {
   xMm: number;
   widthMm: number;
   catalogId?: string;
-  /** Already in the room (an opening matched to it): not added again. */
-  existing?: boolean;
+  /** Index of the read element (in its `CheckedWall.elements`) this came from; every piece of a stretch shares it. */
+  source: number;
+  /** The id of the opening already in the room this was matched to: not added again. */
+  existingId?: string;
 }
 
 export interface FittedWall {
@@ -77,6 +79,8 @@ const RANK: Record<ElementStatus, number> = { uncertain: 0, conflict: 0, single:
 /** One element being fitted: its catalog sizes and where the photos put it. */
 interface Slot {
   source: CheckedElement;
+  /** Index of `source` in the wall's elements. */
+  index: number;
   kind: ReadKind;
   photoIds: string[];
   /** The photos' width (median). */
@@ -100,7 +104,7 @@ export function fitWall(project: Project, wallIndex: number, wall: CheckedWall, 
   const elevation = wallElevations(project, catalog, { keepEmpty: true }).find((e) => e.wallIndex === wallIndex);
   const existingOpenings = [...(elevation?.openings ?? [])].sort((a, b) => a.x - b.x);
 
-  const slots: Slot[] = wall.elements.map((e) => {
+  const slots: Slot[] = wall.elements.map((e, index) => {
     const seenWidth = median(e.sightings.map((s) => s.widthMm));
     const centres = e.sightings.flatMap((s) => (s.centreMm === null ? [] : [s.centreMm]));
     const photoIds = [...new Set(e.sightings.map((s) => s.photoId).filter((id) => id !== 'resolution'))];
@@ -111,7 +115,7 @@ export function fitWall(project: Project, wallIndex: number, wall: CheckedWall, 
       const item = catalogFor(e.kind, seenWidth, catalog);
       pieces = [{ widthMm: item.sizeMm.w, catalogId: item.id }];
     }
-    return { source: e, kind: e.kind, photoIds, seenWidth, centre: centres.length ? median(centres) : null, pieces, x: 0 };
+    return { source: e, index, kind: e.kind, photoIds, seenWidth, centre: centres.length ? median(centres) : null, pieces, x: 0 };
   });
 
   // Openings the room already has anchor the fit and are not added again.
@@ -173,9 +177,9 @@ export function fitWall(project: Project, wallIndex: number, wall: CheckedWall, 
     .flatMap((s) => {
       let x = s.x;
       return s.pieces.map<FittedElement>((p) => {
-        const el: FittedElement = { kind: s.kind, status: s.source.status, photoIds: s.photoIds, xMm: Math.round(x), widthMm: p.widthMm };
+        const el: FittedElement = { kind: s.kind, status: s.source.status, photoIds: s.photoIds, xMm: Math.round(x), widthMm: p.widthMm, source: s.index };
         if (p.catalogId) el.catalogId = p.catalogId;
-        if (s.existing) el.existing = true;
+        if (s.existing) el.existingId = s.existing.openingId;
         x += p.widthMm;
         return el;
       });
@@ -228,6 +232,18 @@ function fitFloor(slots: Slot[], from: number, to: number, dropped: CheckedEleme
 
 /** removeItem for floor units on walls that were read, then addOpening for new openings, then addItem per unit. */
 export function fittedCommands(project: Project, walls: FittedWall[], catalog: Catalog): Command[] {
+  const { removals, additions } = fittedAdditions(project, walls, catalog);
+  return [...removals, ...additions.map((a) => a.command)];
+}
+
+export interface FittedAddition {
+  command: Command;
+  wallIndex: number;
+  element: FittedElement;
+}
+
+/** The removals for the walls that were read, and each addition with the fitted element it places (openings first). */
+export function fittedAdditions(project: Project, walls: FittedWall[], catalog: Catalog): { removals: Command[]; additions: FittedAddition[] } {
   const { room } = project;
   const itemRef = new Map(project.items.map((it, i) => [it.id, `i${i + 1}`]));
   const read = walls.filter((w) => w.photoIds.length > 0);
@@ -243,15 +259,16 @@ export function fittedCommands(project: Project, walls: FittedWall[], catalog: C
     const c = e.xMm + e.widthMm / 2;
     return Math.round(startIsLeft(room, wallIndex) ? c : wallLengthMm(room, wallIndex) - c);
   };
-  const openings: Command[] = [];
-  const units: Command[] = [];
+  const openings: FittedAddition[] = [];
+  const units: FittedAddition[] = [];
   for (const w of read) {
     const wall = `w${w.wallIndex + 1}`;
     for (const e of w.elements) {
-      if (e.existing) continue;
-      if (e.kind === 'door' || e.kind === 'window') openings.push({ type: 'addOpening', wall, kind: e.kind, alongMm: along(w.wallIndex, e), widthMm: e.widthMm });
-      else if (e.catalogId) units.push({ type: 'addItem', catalogId: e.catalogId, wall, alongMm: along(w.wallIndex, e) });
+      if (e.existingId) continue;
+      const add = (command: Command) => ({ command, wallIndex: w.wallIndex, element: e });
+      if (e.kind === 'door' || e.kind === 'window') openings.push(add({ type: 'addOpening', wall, kind: e.kind, alongMm: along(w.wallIndex, e), widthMm: e.widthMm }));
+      else if (e.catalogId) units.push(add({ type: 'addItem', catalogId: e.catalogId, wall, alongMm: along(w.wallIndex, e) }));
     }
   }
-  return [...removals, ...openings, ...units];
+  return { removals, additions: [...openings, ...units] };
 }
