@@ -16,17 +16,20 @@ interface PlanThumbnailProps {
   selectedWallId?: string;
   /** Several picked walls, in order: with two, the first is named "left" and the second "right". */
   selectedWallIds?: string[];
+  /** Items and openings the photos disagree on: drawn dashed (and items in red). */
+  uncertainIds?: ReadonlySet<string>;
 }
 
 
 /** Static top-down drawing of a room: outline, numbered walls, openings, and item footprints. */
-export default function PlanThumbnail({ room, items = [], bounds, label, className, onPickWall, selectedWallId, selectedWallIds }: PlanThumbnailProps) {
+export default function PlanThumbnail({ room, items = [], bounds, label, className, onPickWall, selectedWallId, selectedWallIds, uncertainIds }: PlanThumbnailProps) {
   const poly = room.polygon as Point[];
   const b = bounds ?? polygonBounds(poly);
   const span = Math.max(b.maxX - b.minX, b.maxY - b.minY, 1);
   const pad = span * 0.08;
   const stroke = span / 100;
   const wallIndex = new Map(room.walls.map((w, i) => [w.id, i]));
+  const dashed = (id: string) => (uncertainIds?.has(id) ? { strokeDasharray: stroke * 2, 'data-uncertain': 'true' } : {});
 
   return (
     <svg
@@ -51,6 +54,7 @@ export default function PlanThumbnail({ room, items = [], bounds, label, classNa
             y2={p[1] + dy * (o.positionMm + o.widthMm)}
             stroke={OPENING_COLOR[o.kind]}
             strokeWidth={stroke * 3}
+            {...dashed(o.id)}
           />
         );
       })}
@@ -60,9 +64,10 @@ export default function PlanThumbnail({ room, items = [], bounds, label, classNa
           points={rotatedRectFootprint([it.position.x, it.position.y], it.sizeMm.w, it.sizeMm.d, it.rotationDeg)
             .map((p) => p.join(','))
             .join(' ')}
-          fill="#fde68a"
-          stroke="#92400e"
+          fill={uncertainIds?.has(it.id) ? '#fecaca' : '#fde68a'}
+          stroke={uncertainIds?.has(it.id) ? '#b91c1c' : '#92400e'}
           strokeWidth={stroke / 2}
+          {...dashed(it.id)}
         />
       ))}
       {onPickWall &&
