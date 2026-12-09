@@ -1,6 +1,7 @@
 import { withCloset } from '../closet/commands';
 import { parseTraces, type ReasoningTrace } from '../llm/reasoning';
 import { planToJsonPatch } from './diff';
+import { parsePhotoReview, type ReviewWall } from './photo-review';
 import type { Closet, Finishes, JsonPatchOp, PlacedItem, Pricing, Project, Room } from './schemas';
 
 /** A proposed edit awaiting the user's confirmation in the diff preview. */
@@ -16,6 +17,8 @@ export interface Proposal {
   warnings?: string[];
   /** The models' reasoning behind the proposal, oldest first. */
   reasoning?: ReasoningTrace[];
+  /** Photo reading only: what each wall's photos showed and what it became. */
+  review?: ReviewWall[];
 }
 
 /** Propose a user edit to the room and/or the placed items. */
@@ -91,9 +94,12 @@ export interface ReadingResponse {
   warnings: string[];
   /** The models' reasoning, when they gave any. */
   reasoning?: unknown;
+  /** Per wall, what each element became (`ReviewWall[]`); checked before use. */
+  report?: unknown;
 }
 
 export function proposalFromReading(r: ReadingResponse): Proposal {
+  const review = parsePhotoReview(r.report);
   return {
     patch: r.patch,
     baseRevision: r.baseRevision,
@@ -103,6 +109,7 @@ export function proposalFromReading(r: ReadingResponse): Proposal {
     notes: r.notes,
     warnings: r.warnings,
     ...withTraces(r.reasoning),
+    ...(review ? { review } : {}),
   };
 }
 

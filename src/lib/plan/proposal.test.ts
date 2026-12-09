@@ -141,4 +141,23 @@ describe('proposalFromReading', () => {
       reasoning: [{ model: 'a/m:free', outcome: 'ok', text: 'The sink is under the window.' }],
     });
   });
+
+  const reading = { patch: [], baseRevision: 5, summary: 'S', confidence: 0.7, notes: '', warnings: [] };
+  const review = [
+    {
+      wallId: 'a',
+      photoIds: ['p1'],
+      elements: [{ kind: 'sink', status: 'single', photoIds: ['p1'], ids: ['n1'], placed: 'guessed', outcome: 'added' }],
+    },
+  ];
+
+  it("keeps the reading's review of each wall", () => {
+    expect(proposalFromReading({ ...reading, report: review }).review).toEqual(review);
+  });
+
+  it('has no review for a result without one, or from before reviews', () => {
+    expect('review' in proposalFromReading(reading)).toBe(false);
+    const old = [{ wallId: 'a', photoIds: ['p1'], elements: [{ kind: 'sink', status: 'single', photoIds: ['p1'] }] }];
+    expect('review' in proposalFromReading({ ...reading, report: old })).toBe(false);
+  });
 });
