@@ -10,7 +10,7 @@ Status: approved by the user (2026-12-02); Phase 1 in progress. This document is
 - [x] Phase 1.2 — Photos tagged with the wall(s) they show — tap 1–2 walls (left first) per photo; coverage shown under the grid
 - [x] Phase 1.3 — Read each photo on its own: what is along its wall(s), in order — reader + checks + scoring; the job wiring moved to 1.4 (its result is the proposal)
 - [x] Phase 1.4 — Cross-check the readings and build one proposal — built (job + "Read the photos" panel); far from the targets on the samples (see Results log): positions are the weak point
-- [ ] Phase 1.5 — Review UI: agreement per wall, uncertain items flagged
+- [x] Phase 1.5 — Review UI: agreement per wall, uncertain items flagged — per wall in the review: agreed / one photo / uncertain, which photos, place seen or guessed; uncertain things dashed on the plan
 - [ ] Phase 1 check on the user's own kitchen (only with the user's go-ahead)
 - [ ] Phase 2 — ARCore measuring (native plugin), with the AI labelling what the camera sees
 - [ ] Phase 3 — AR preview of the proposed design
