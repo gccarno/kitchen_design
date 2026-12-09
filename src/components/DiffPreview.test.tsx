@@ -253,3 +253,37 @@ describe('DiffPreview offline', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('DiffPreview of a photo reading', () => {
+  const sink = { id: 'n7', catalogId: 'sink-base-800', sizeMm: { w: 800, d: 560, h: 720 }, position: { x: 1000, y: 280 }, rotationDeg: 0 };
+  const reading = (extra: Partial<Proposal> = {}): Proposal => ({
+    patch: planToJsonPatch(current, { ...current, items: [sink] }),
+    baseRevision: 2,
+    summary: 'Doors, windows and units from photos',
+    source: 'llm',
+    confidence: 0.6,
+    warnings: [],
+    ...extra,
+  });
+  const review = [
+    {
+      wallId: 'a',
+      photoIds: [],
+      elements: [{ kind: 'sink' as const, status: 'uncertain' as const, photoIds: [], ids: ['n7'], placed: 'guessed' as const, outcome: 'added' as const }],
+    },
+  ];
+
+  it('shows what the photos show and draws the uncertain sink dashed on the proposed plan', () => {
+    setup(reading({ review }));
+    expect(screen.getByRole('group', { name: 'What the photos show' })).not.toBeNull();
+    expect(screen.getByText('Dashed red: the photos disagree on it.')).not.toBeNull();
+    const proposed = screen.getByRole('img', { name: 'Proposed plan' });
+    expect(proposed.querySelectorAll('[data-uncertain="true"]')).toHaveLength(1);
+  });
+
+  it('shows neither without a review', () => {
+    setup(reading());
+    expect(screen.queryByRole('group', { name: 'What the photos show' })).toBeNull();
+    expect(screen.queryByText(/Dashed red/)).toBeNull();
+  });
+});

@@ -4,6 +4,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import ClosetElevation from './ClosetElevation';
 import ReasoningDetail from './ReasoningDetail';
 import PlanThumbnail from './PlanThumbnail';
+import PhotoReviewList from './PhotoReviewList';
+import { uncertainIds } from '@/lib/plan/photo-review';
 import { describePlanChanges } from '@/lib/plan/changes';
 import { validatePatchOnProject } from '@/lib/plan/diff';
 import { validatePlan } from '@/lib/plan/validate';
@@ -54,6 +56,8 @@ export default function DiffPreview({ projectId, current, proposal, onApplied, o
     return { widthMm: Math.max(a.widthMm, b.widthMm), heightMm: Math.max(a.heightMm, b.heightMm) };
   }, [current, preview]);
 
+  const uncertain = useMemo(() => (proposal.review ? uncertainIds(proposal.review) : undefined), [proposal.review]);
+
   async function apply() {
     if (inFlight.current || !online) return;
     inFlight.current = true;
@@ -95,6 +99,7 @@ export default function DiffPreview({ projectId, current, proposal, onApplied, o
           ))}
         </ul>
       )}
+      {proposal.review && <PhotoReviewList review={proposal.review} photos={current.photos} room={current.room} />}
 
       {!preview.ok ? (
         <p role="alert" className="text-sm text-red-700">
@@ -121,11 +126,13 @@ export default function DiffPreview({ projectId, current, proposal, onApplied, o
                   items={preview.value.items}
                   bounds={bounds}
                   label="Proposed plan"
+                  uncertainIds={uncertain}
                 />
               )}
+              {uncertain && uncertain.size > 0 && <p className="text-xs text-red-700">Dashed red: the photos disagree on it.</p>}
             </figure>
           </div>
-          {proposal.source === 'llm' && current.photos.length > 0 && proposal.patch.some((op) => op.path.startsWith('/room')) && (
+          {proposal.source === 'llm' && current.photos.length > 0 && (proposal.review || proposal.patch.some((op) => op.path.startsWith('/room'))) && (
             <SourcePhotos projectId={projectId} photos={current.photos} />
           )}
           {changes.length === 0 ? (
